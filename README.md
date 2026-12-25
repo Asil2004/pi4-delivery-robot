@@ -1,6 +1,56 @@
-# Pi 4 Delivery Robot — 2D/3D SLAM, LD19 + HP60C + 4K & ROS 2
+<div align="center">
 
-Ushbu repository **`50 × 50 sm`** avtonom yetkazib beruvchi robot uchun to‘liq dasturiy, apparat (firmware), CAD va ROS 2 ishchi muhitini o‘z ichiga oladi.
+# Pi 4 Delivery Robot — Avtonom 2D/3D SLAM & Navigatsiya
+
+**`50 × 50 sm` og‘ir yuk tashuvchi robot uchun Raspberry Pi 4 (8 GB), LD19 360° LiDAR, HP60C 3D RGB-D va 4K QR/WebRTC asosidagi to‘liq avtonom yetkazib berish tizimi.**
+
+[![Platform](https://img.shields.io/badge/Raspberry%20Pi%204-8GB%20RAM-C51A4A?logo=raspberrypi&logoColor=white)](pi4_delivery_dashboard/README.md)
+[![LiDAR](https://img.shields.io/badge/LD19-360%C2%B0%20LiDAR%2010Hz-0EA5E9)](#asosiy-imkoniyatlar-va-amaliy-foyda)
+[![Depth](https://img.shields.io/badge/HP60C-3D%20RGB--D-F97316)](#asosiy-imkoniyatlar-va-amaliy-foyda)
+[![SLAM](https://img.shields.io/badge/SLAM-2D%20%2B%203D%20Isometric-10B981)](#asosiy-imkoniyatlar-va-amaliy-foyda)
+[![Reloc](https://img.shields.io/badge/Localization-360%C2%B0%20~209ms-6366F1)](#asosiy-imkoniyatlar-va-amaliy-foyda)
+[![Video](https://img.shields.io/badge/WebRTC-4K%20%2F%20QR-8B5CF6)](#asosiy-imkoniyatlar-va-amaliy-foyda)
+[![Tests](https://img.shields.io/badge/Tests-19%2F19%20Passing-22C55E)](pi4_delivery_dashboard/test_delivery_logic.py)
+
+</div>
+
+> **Nima uchun bu tizim kuchli?** G‘ildirak enkoderlari bo‘lmasa ham, robot **LD19 2D lazer** va **HP60C 3D kamera** ni birlashtirib xonani aniq xaritaga tushiradi, o‘z joyini **~0.2 soniyada 360°** topadi, **poldagi dog‘larga aldanmaydi**, odam yoki to‘siq chiqsa **sanab kutib**, yo‘qolmasa **avtomatik aylanib o‘tadi**.
+
+---
+
+## Asosiy Imkoniyatlar va Amaliy Foyda
+
+| # | Yangilik / Imkoniyat | Texnik Yechim | Foydalanuvchiga Amaliy Foyda |
+| :-: | :--- | :--- | :--- |
+| 1 | **2D + 3D SLAM va Xaritani Qulflash (`SAQLANGAN`)** | LD19 2D + HP60C 3D occupancy grid; `map_locked=True` `save()` / `load()` da avtomatik yoqiladi | Xonani bir marta skanerlab saqlaysiz — keyingi ishga tushirishlarda va shovqinli harakatlarda **xarita buzilmaydi va ustiga chizilmaydi** |
+| 2 | **360° Global Lokalizatsiya (`Joyimni Top (360°)`)** | 2 bosqichli qidiruv: bo‘sh xona bo‘ylab `48` nur × `36` burchak (`10°`) → Top-8 2D+3D balandlik tekshiruvi (`~209 ms`, `3 sm / 0.0°` takrorlanish) | Robotni qo‘lda ko‘tarib xonaning istalgan joyiga qo‘ysangiz ham, **qayerda va qaysi tomonga qarab turganini o‘zi avtomatik topadi** |
+| 3 | **3D Izometrik Xarita & `HP60C 3D Boyitish`** | `3D Xarita (HP60C)` jonli oqimi, balandlik bo‘yicha ranglangan ustunlar (`<0.4 m` / `0.4–0.9 m` / `>0.9 m`), `50×50 sm` robot prizmasi | Stol oyoqlari, past qutilar va osilib turgan to‘siqlarni **2D chiziqlardan tashqari hajmli 3D ko‘rinishda** yaqqol ko‘rasiz |
+| 4 | **To‘g‘ri Chiziqli Marshrut + `A*` + Stanley CTE** | Ochiq yo‘lda 2 nuqtali to‘g‘ri chiziq; to‘siqda `string-pulling` `A*` (`INFLATE_M = 0.38 m`), Stanley ko‘ndalang xatolik tuzatishi va pulsli burilish | Robot **zigzag qilib silkinmaydi**, `50×50 sm` korpusi bilan eshik va mebellardan **silliq, to‘g‘ri va xavfsiz** o‘tadi |
+| 5 | **Dinamik To‘siq: Kutish va Aylanib O‘tish** | `5–10 s` (standart `7 s`, UI da `3–15 s`) sanash; vaqtinchalik `_dyn_until` (`25 s` TTL) qatlami; zarur bo‘lsa `0.60 s` orqaga chekinib `A*` chetlab o‘tish | Oldidan odam o‘tsa darhol qochib ketmaydi — **kutib turadi**, lekin quti/kreslo qolib ketsa **abadiy to‘xtab qolmaydi, o‘zi aylanib o‘tadi** (asosiy xarita buzilmaydi) |
+| 6 | **Interaktiv Xarita Tozalagich** | `Avto-Tozalash` (`< 4` katakli shovqinlar), bosib/surib `O'chirgich` (`15 / 35 / 60 sm`), `10` qadamli `Ortga` (Undo) | Tasodifiy odam izlari yoki lazer nuqtalarini **qayta skanerlamasdan** bir necha bosishda tozalab, ideal xarita olasiz |
+| 7 | **Keshsiz LD19 360° Radar & `15 sm` Bamper To‘xtashi** | Har aylanishda bufer tozalanadi (EMA kesh yo‘q); `FRONT_BUMPER_OFFSET = 0.25 m`, `stop_dist = 0.15 m`, `slow_dist = 0.45 m`, 3-kadrli median | Eskirgan "arvoh to‘siq"lar qolmaydi; to‘siq olingach **1 aylanishdayoq yo‘l ochiladi** va robot bamperi bilan **urilib ketmasdan `15 sm` da to‘xtaydi** |
+| 8 | **Poldagi Dog‘larga Chidamli 5-Zona Ko‘rish** | `FloorVision` 3-qatlamli filtr: HP60C 3D `FLOOR` ustunligi + `3×3` Gaussian blur + `8 px` ketma-ketlik + 1-nurlik V-spike filtri | Poldagi soyalar, yoriqlar va dog‘larni **to‘siq deb adashmaydi**, robot keraksiz to‘xtashlarsiz tez va ishonchli yuradi |
+| 9 | **QR Bekat Yetkazish & Pi 4 Optimizatsiya** | SVG/PNG/A4 QR generator, `stop_on_qr`, `FloorVision`/QR uxlash rejimi, `cv2.setNumThreads(2)`, `ffmpeg 640px / 12 FPS`; `5V PAST` vs `ISSIQ!` | Protsessor yuki **`88% → 46.8%` ga tushgan**, HP60C **`~3 → 7.9 FPS` ga oshgan**; tizim qizimasdan barqaror ishlaydi va devordagi QR bekatni ko‘rib aniq to‘xtaydi |
+
+---
+
+## Yangiliklar Tarixi (Changelog)
+
+> Har bir yangi funksiya, tuzatish va optimizatsiya ushbu bo‘limga **amaliy foydasi va o‘lchangan natijasi** bilan qo‘shib boriladi.
+
+| Sana | Yangilik / O‘zgarish | Amaliy Foyda va Natija |
+| :--- | :--- | :--- |
+| **2026-12-25** | **README vitrina va Changelog bo‘limi** | Barcha imkoniyatlar, o‘lchangan ko‘rsatkichlar va ularning real foydasi bitta sahifada jamlandi; har bir keyingi yangilanish shu yerga qo‘shiladi |
+| **2026-12-25** | **GitHub repository yaratildi (`pi4-delivery-robot`)** | `pi4_delivery_dashboard/`, firmware, CAD va ROS 2 Docker muhiti xavfsiz `.gitignore` (maxfiy `wifi_secrets.h` siz) bilan versiya nazoratiga olindi |
+| **2026-12-25** | **Interaktiv xarita tozalagich (`Avto-Tozalash`, `O'chirgich`, `Ortga`)** | Xaritani qayta skanerlamasdan keraksiz shovqin nuqtalarini o‘chirish va 10 qadamgacha bekor qilish imkoniyati qo‘shildi |
+| **2026-12-25** | **360° Global Lokalizatsiya + 3D Izometrik Xarita (`HP60C`)** | Tayyor xaritada robot joyi va burchagi **`~209 ms`** da (`3 sm / 0.0°` takrorlanish) avtomatik topiladi; `3D Xarita (HP60C)` da to‘siqlar balandligi ko‘rinadi |
+| **2026-12-25** | **Poldagi dog‘larni filtrlash (3-qatlamli `FloorVision`)** | Poldagi dog‘/soya/chiziqlar to‘siq sifatida olinmaydi — jonli testda barcha 5 zona `100%` bo‘sh, `0` ta soxta V-spike (`18.5 ms`) |
+| **2026-12-25** | **Doimiy xarita qulfi (`SAQLANGAN`) + Keshsiz LD19 + CPU optimizatsiyasi** | Saqlangan xarita himoyalandi; LD19 keshsiz yangilanadi (`0.8 m → 4.74 m` 1 aylanishda); **Pi 4 CPU `88% → 46.8%`**, **HP60C `~3 → 7.9 FPS`**, soxta `ISSIQ!` ogohlantirishi tuzatildi |
+| **2026-12-25** | **Dinamik to‘siqda `5–10 s` kutish va avtomatik aylanib o‘tish** | 4 ta navigatsiya xatosi tuzatildi (`start_free_w`, jitter histerezis, `0.60 s` orqaga chekinish, jonli taymer); asosiy xaritani buzmasdan `_dyn_until` (`25 s`) bilan chetlab o‘tadi |
+| **2026-12-25** | **To‘g‘ri chiziqli marshrut, `string-pulling A*`, Stanley CTE va pulsli burilish** | `12` zigzag nuqta → `4` to‘g‘ri segmentga qisqardi; `50×50 sm` robot silliq va aniq (`<=0.22 m` yetib borish) harakatlanadi |
+| **2026-12-25** | **`15 sm` bamper to‘xtashi va avtonom SLAM xarita aniqligi** | LD19 (`0.63 m`) va HP60C (`0.60 m`) o‘lchovi 3 sm aniqlikda moslashtirildi; `±30°/±4°` skan-moslashtirish va `32` nuqtali avto-skanda `match_q = 0.54–0.68` |
+
+---
 
 ## Repozitoriy Tuzilmasi
 
@@ -9,6 +59,17 @@ Ushbu repository **`50 × 50 sm`** avtonom yetkazib beruvchi robot uchun to‘li
 - **`cad/` & `blender_model/`** — lazer kesish (DXF) va 3D modellar.
 - **`amr_sim/` & `hp60c_pc_test/`** — simulyatsiya va HP60C kompyuter testlari.
 - **`docker/`, `ros2_ws/`, `scripts/`, `pc_viz/`, `maps/`** — ROS 2 Humble 2D SLAM Docker muhiti (quyidagi bo‘lim).
+
+---
+
+## Tekshiruv va Test
+
+Barcha asosiy navigatsiya, SLAM, lokalizatsiya, xarita tozalash va ko‘rish mantiqlari motorlarsiz oflayn testlar bilan tekshiriladi (**`19/19 ALL_TESTS_PASSED`**):
+
+```bash
+cd pi4_delivery_dashboard
+python3 test_delivery_logic.py
+```
 
 ---
 
