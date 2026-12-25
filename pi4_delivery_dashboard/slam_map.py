@@ -1,0 +1,1868 @@
+# -*- coding: utf-8 -*-
+"""2D (LD19 LiDAR) + 3D (HP60C RGB-D) Occupancy Grid SLAM, Waypoints & A* Navigator.
+
+Robot o'lchami: 50 × 50 sm (radius = 0.354 m, A* xavfsiz shishirish = 0.38 m).
+Koordinatalar:
+  +x = Sharq (o'ng), +y = Shimol (old), theta = 0 (+y ga qaraydi), +theta soat miliga.
+"""
+from collections import deque
+import heapq
+import json
+import math
+import os
+import threading
+import time
+
+import numpy as np
+
+try:
+    import cv2
+except ImportError:          # pragma: no cover
+    cv2 = None
+
+GRID_SIZE = 400
+RES = 0.05                 # 5 sm / katak -> 20 × 20 m xarita
+ORIGIN = GRID_SIZE // 2    # (200, 200) -> (0.0, 0.0) m
+ROBOT_W = 0.50
+ROBOT_L = 0.50
+INFLATE_M = 0.38           # 50×50 sm robot diagonali yarim (0.354 m) + zaxira
+HP60C_FWD_OFFSET = 0.25    # old bamperda turgan HP60C ofseti (m)
+
+L_FREE = -0.35
+L_OCC = 0.85
+L_MIN = -4.0
+L_MAX = 6.0
+OBS_3D_HIT = 0.70
+OBS_3D_MAX = 5.0
+DYN_TTL_S = 25.0
+DEFAULT_BYPASS_WAIT_S = 7.0
+
+MIN_PWM = 135
+MAX_PWM = 220
+MAX_STEP = 32
+
+
+def _clamp(v, lo, hi):
+    return lo if v < lo else (hi if v > hi else v)
+
+
+def _wrap_angle(a):
+    return (a + math.pi) % (2.0 * math.pi) - math.pi
+
+
+def _world_to_cell(wx, wy):
+    c = int(round(ORIGIN + wx / RES))
+    r = int(round(ORIGIN - wy / RES))
+    return c, r
+
+
+def _cell_to_world(c, r):
+    return (c - ORIGIN) * RES, (ORIGIN - r) * RES
+
+
+class SlamMapper:
+    """Thread-safe 2D LD19 + 3D HP60C Occupancy Grid SLAM + A* Waypoint Navigator."""
+
+    def __init__(self, lidar=None, depth_cam=None, esp=None, map_path=None, wp_path=None, hz=4.5):
+        self.lidar = lidar
+        self.depth_cam = depth_cam
+        self.esp = esp
+        self.map_path = map_path
+        self.wp_path = wp_path
+        self.period = 1.0 / max(1.0, float(hz))
+
+        self.lock = threading.Lock()
+        self.running = False
+        self._thread = None
+
+        # Occupancy layers
+        self.log_odds_2d = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
+        self.obs_3d = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
+        self.height_3d = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
+        self._dyn_until = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float64)
+        self._score_field = None
+        self._sf_coarse = None
+        self._sf_3d = None
+        self._wall_hard = None
+        self._score_dirty = True
+
+        # Pose (x, y in meters, th in radians; 0 = +y, +th clockwise)
+        self.px = 0.0
+        self.py = 0.0
+        self.th = 0.0
+        self.has_map = False
+        self.map_locked = False
+        self.localized = False
+        self.enrich_3d = False
+        self._need_global_reloc = False
+        self._low_q_streak = 0
+        self._last_check_t = 0.0
+        self._last_rx = np.empty(0, dtype=np.float32)
+        self._last_ry = np.empty(0, dtype=np.float32)
+        self._last_reloc_ms = 0.0
+        self.mode = "idle"          # "idle" | "mapping" | "localize"
+        self.trail = deque(maxlen=600)
+        self.scan_count = 0
+        self.last_match_ms = 0.0
+        self.last_match_q = 1.0
+        self._kf_pose = None
+        self._still_scans = 0
+        self._still_since = time.time()
+        self.last_lidar_seq = -1
+        self.last_hp_seq = -1
+
+        # Waypoints & A* route
+        self.waypoints = []         # list of {id, name, x, y, yaw}
+        self._next_wp_num = 1
+        self.active_path = []       # list of (x, y)
+        self.route_ids = []
+        self.route_index = 0
+        self.nav_state = "IDLE"     # IDLE | DRIVING | ARRIVED_WAIT | COMPLETED | BLOCKED
+        self.nav_hint = "Tayyor"
+        self.dwell_sec = 8.0
+        self._wait_until = None
+        self._last_l = 0
+        self._last_r = 0
+        self._replan_t = 0.0
+        self._seg_idx = 0
+        self._pivoting = False
+        self._pivot_t = 0.0
+        self.bypass_wait_s = DEFAULT_BYPASS_WAIT_S
+        self._block_since = None
+        self._block_announced = False
+        self._bypass_active = False
+        self._backup_until = 0.0
+        self._replan_after_backup = False
+        self._last_rem_s = -1
+
+        # Rendering cache & interactive click mapping bounds
+        self._view_bounds = (-6.0, 6.0, -6.0, 6.0)
+        self._map_seq = 0
+        self._cache_seq = -1
+        self._cache_jpg = None
+        self._cache_3d_seq = -1
+        self._cache_3d_jpg = None
+        self._last_view_t = 0.0
+        self._undo_stack = deque(maxlen=10)
+
+        # Auto-load persisted map if present
+        if self.map_path and os.path.exists(self.map_path):
+            try:
+                self.load()
+            except Exception:
+                pass
+        elif self.wp_path and os.path.exists(self.wp_path):
+            try:
+                self._load_waypoints()
+            except Exception:
+                pass
+
+    # ------------------------------------------------------------ threading
+    def start(self):
+        if cv2 is None:
+            return
+        self.running = True
+        self._thread = threading.Thread(target=self._loop, name="slam-mapper", daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self.running = False
+        if self._thread:
+            self._thread.join(2.0)
+
+    def _loop(self):
+        while self.running:
+            t0 = time.time()
+            try:
+                with self.lock:
+                    mode = self.mode
+                if mode in ("mapping", "localize") and self.lidar is not None and self.lidar.ok:
+                    angs, dists, lseq = self.lidar.scan_polar()
+                    if lseq != self.last_lidar_seq and angs.size >= 12:
+                        self.last_lidar_seq = lseq
+                        esp_moving = True
+                        esp_rotating = False
+                        if self.esp is not None:
+                            es = self.esp.snapshot()
+                            left = es.get("left", 0)
+                            right = es.get("right", 0)
+                            mode_e = es.get("mode")
+                            esp_moving = (abs(left) > 0 or abs(right) > 0 or mode_e != "STOP")
+                            esp_rotating = (abs(left - right) > 50)
+                        if esp_moving:
+                            self._still_since = t0
+                        hp_pts = None
+                        if (not esp_rotating) and (not esp_moving) and (t0 - self._still_since) >= 0.45:
+                            if self.depth_cam is not None and self.depth_cam.ok:
+                                pts, hseq = self.depth_cam.obstacle_points_3d(max_pts=300)
+                                if hseq != self.last_hp_seq and pts.size > 0:
+                                    self.last_hp_seq = hseq
+                                    hp_pts = pts
+                        with self.lock:
+                            need_reloc = (mode == "localize" and self.has_map and self._need_global_reloc)
+                        if need_reloc and angs.size >= 16:
+                            self.relocalize(angs, dists, hp_pts_3d=hp_pts)
+                        else:
+                            self.update_scan(angs, dists, hp_pts_3d=hp_pts, esp_moving=esp_moving, esp_rotating=esp_rotating, now=t0)
+            except Exception:
+                pass
+            dt = time.time() - t0
+            time.sleep(max(0.02, self.period - dt))
+
+    # ------------------------------------------------------------ modes & persistence
+    def start_mapping(self):
+        with self.lock:
+            self.map_locked = False
+            self.mode = "mapping"
+            self._map_seq += 1
+
+    def stop_mapping(self):
+        with self.lock:
+            if self.has_map:
+                self.mode = "localize"
+                self.map_locked = True
+            else:
+                self.mode = "idle"
+                self.map_locked = False
+            self._map_seq += 1
+
+    def clear(self):
+        with self.lock:
+            self.log_odds_2d.fill(0.0)
+            self.obs_3d.fill(0.0)
+            self.height_3d.fill(0.0)
+            self._dyn_until.fill(0.0)
+            self._score_field = None
+            self._sf_coarse = None
+            self._sf_3d = None
+            self._wall_hard = None
+            self._score_dirty = True
+            self.px = self.py = self.th = 0.0
+            self.has_map = False
+            self.map_locked = False
+            self.localized = False
+            self._need_global_reloc = False
+            self._low_q_streak = 0
+            self._last_rx = np.empty(0, dtype=np.float32)
+            self._last_ry = np.empty(0, dtype=np.float32)
+            self._cache_3d_seq = -1
+            self._undo_stack.clear()
+            self.trail.clear()
+            self.scan_count = 0
+            self.last_match_q = 1.0
+            self._kf_pose = None
+            self._still_scans = 0
+            self._still_since = time.time()
+            self.active_path = []
+            self.route_ids = []
+            self.route_index = 0
+            self.nav_state = "IDLE"
+            self.nav_hint = "Xarita tozalandi"
+            self._seg_idx = 0
+            self._pivoting = False
+            self._pivot_t = 0.0
+            self._block_since = None
+            self._block_announced = False
+            self._bypass_active = False
+            self._backup_until = 0.0
+            self._replan_after_backup = False
+            self._last_rem_s = -1
+            self._map_seq += 1
+            self._cache_seq = -1
+
+    def save(self):
+        if self.map_path:
+            tmp = self.map_path + ".tmp"
+            with self.lock:
+                if self.has_map:
+                    self.mode = "localize"
+                    self.map_locked = True
+                    self._still_scans = 0
+                    self._dyn_until.fill(0.0)
+                    self._map_seq += 1
+                    self._cache_seq = -1
+                lo = self.log_odds_2d.copy()
+                o3 = self.obs_3d.copy()
+                h3 = self.height_3d.copy()
+            with open(tmp, "wb") as f:
+                np.savez_compressed(f, log_odds_2d=lo, obs_3d=o3, height_3d=h3)
+            os.replace(tmp, self.map_path)
+        self._save_waypoints()
+
+    def load(self):
+        if self.map_path and os.path.exists(self.map_path):
+            d = np.load(self.map_path)
+            with self.lock:
+                self.log_odds_2d = d["log_odds_2d"].astype(np.float32)
+                self.obs_3d = d["obs_3d"].astype(np.float32) if "obs_3d" in d else np.zeros_like(self.log_odds_2d)
+                self.height_3d = d["height_3d"].astype(np.float32) if "height_3d" in d else np.zeros_like(self.log_odds_2d)
+                self._score_dirty = True
+                self.has_map = bool(np.any(self.log_odds_2d > 0.5))
+                if self.has_map:
+                    self.mode = "localize"
+                    self.map_locked = True
+                    self.localized = False
+                    self._need_global_reloc = True
+                self._still_scans = 0
+                self._low_q_streak = 0
+                self._map_seq += 1
+                self._cache_seq = -1
+                self._cache_3d_seq = -1
+                self._undo_stack.clear()
+        self._load_waypoints()
+
+    def _save_waypoints(self):
+        if not self.wp_path:
+            return
+        with self.lock:
+            payload = {
+                "robot_size_m": [ROBOT_W, ROBOT_L],
+                "pose": [round(self.px, 3), round(self.py, 3), round(self.th, 4)],
+                "waypoints": list(self.waypoints),
+                "next_num": self._next_wp_num,
+            }
+        tmp = self.wp_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, self.wp_path)
+
+    def _load_waypoints(self):
+        if not self.wp_path or not os.path.exists(self.wp_path):
+            return
+        with open(self.wp_path, encoding="utf-8") as f:
+            d = json.load(f)
+        with self.lock:
+            wps = d.get("waypoints") or []
+            self.waypoints = [w for w in wps if isinstance(w, dict) and "x" in w and "y" in w]
+            self._next_wp_num = int(d.get("next_num", len(self.waypoints) + 1))
+            pose = d.get("pose")
+            if isinstance(pose, list) and len(pose) == 3:
+                self.px, self.py, self.th = float(pose[0]), float(pose[1]), float(pose[2])
+
+    # ------------------------------------------------------------ map editing (erase, clean, undo)
+    def _push_undo_locked(self):
+        self._undo_stack.append((
+            self.log_odds_2d.copy(),
+            self.obs_3d.copy(),
+            self.height_3d.copy(),
+        ))
+
+    def undo_edit(self):
+        with self.lock:
+            if not self._undo_stack:
+                return False
+            lo, o3, h3 = self._undo_stack.pop()
+            self.log_odds_2d = lo
+            self.obs_3d = o3
+            self.height_3d = h3
+            self._score_dirty = True
+            self.has_map = bool(np.any(self.log_odds_2d > 0.5))
+            self._map_seq += 1
+            self._cache_seq = -1
+            self._cache_3d_seq = -1
+            return True
+
+    def erase_at(self, u=None, v=None, x=None, y=None, radius_m=0.35, target="all"):
+        with self.lock:
+            if u is not None and v is not None:
+                xmin, xmax, ymin, ymax = self._view_bounds
+                uu = _clamp(float(u), 0.0, 1.0)
+                vv = _clamp(float(v), 0.0, 1.0)
+                wx = xmin + uu * (xmax - xmin)
+                wy = ymax - vv * (ymax - ymin)
+            elif x is not None and y is not None:
+                wx, wy = float(x), float(y)
+            else:
+                raise ValueError("u/v yoki x/y kerak")
+
+            rad = _clamp(float(radius_m), 0.10, 1.50)
+            rad_px = max(1, int(round(rad / RES)))
+            cc, cr = _world_to_cell(wx, wy)
+            r0, r1 = max(0, cr - rad_px), min(GRID_SIZE, cr + rad_px + 1)
+            c0, c1 = max(0, cc - rad_px), min(GRID_SIZE, cc + rad_px + 1)
+            if r0 >= r1 or c0 >= c1:
+                return {"erased_2d": 0, "erased_3d": 0, "x": round(wx, 2), "y": round(wy, 2), "radius_m": round(rad, 2)}
+
+            yy, xx = np.ogrid[r0:r1, c0:c1]
+            circ = ((yy - cr) ** 2 + (xx - cc) ** 2) <= (rad_px ** 2)
+
+            lo_sub = self.log_odds_2d[r0:r1, c0:c1]
+            o3_sub = self.obs_3d[r0:r1, c0:c1]
+            h3_sub = self.height_3d[r0:r1, c0:c1]
+            has_2d = (target in ("all", "2d")) and bool(np.any(circ & (lo_sub > 0.0)))
+            has_3d = (target in ("all", "3d")) and bool(np.any(circ & ((o3_sub > 0.0) | (h3_sub > 0.0))))
+            if has_2d or has_3d:
+                self._push_undo_locked()
+
+            erased_2d = 0
+            erased_3d = 0
+            if target in ("all", "2d"):
+                free_near = cv2.dilate((lo_sub < -0.35).astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+                m2 = circ & (lo_sub > 0.0)
+                erased_2d = int(np.count_nonzero(m2))
+                if erased_2d > 0:
+                    lo_sub[m2 & free_near] = -1.5
+                    lo_sub[m2 & (~free_near)] = 0.0
+            if target in ("all", "3d"):
+                m3 = circ & ((o3_sub > 0.0) | (h3_sub > 0.0))
+                erased_3d = int(np.count_nonzero(m3))
+                o3_sub[circ] = 0.0
+                h3_sub[circ] = 0.0
+            self._dyn_until[r0:r1, c0:c1][circ] = 0.0
+
+            if erased_2d or erased_3d:
+                self._score_dirty = True
+                self._map_seq += 1
+                self._cache_seq = -1
+                self._cache_3d_seq = -1
+        return {"erased_2d": erased_2d, "erased_3d": erased_3d, "x": round(wx, 2), "y": round(wy, 2), "radius_m": round(rad, 2)}
+
+    def clean_noise(self, min_2d_blob=4, min_3d_blob=4):
+        """Mayda yakka 2D/3D shovqin nuqtalarini avtomatik tozalaydi."""
+        min2 = max(2, int(min_2d_blob))
+        min3 = max(2, int(min_3d_blob))
+        with self.lock:
+            occ2 = (self.log_odds_2d > 0.75).astype(np.uint8)
+            occ3 = (self.obs_3d > 1.35).astype(np.uint8)
+            rem2_mask = np.zeros_like(occ2, dtype=bool)
+            rem3_mask = np.zeros_like(occ3, dtype=bool)
+
+            if np.any(occ2):
+                n2, lab2, st2, _ = cv2.connectedComponentsWithStats(occ2, connectivity=8)
+                if n2 > 1:
+                    areas2 = st2[:, cv2.CC_STAT_AREA]
+                    drop2 = (areas2 >= 1) & (areas2 < min2)
+                    drop2[0] = False
+                    rem2_mask = drop2[lab2]
+            if np.any(occ3):
+                n3, lab3, st3, _ = cv2.connectedComponentsWithStats(occ3, connectivity=8)
+                if n3 > 1:
+                    areas3 = st3[:, cv2.CC_STAT_AREA]
+                    drop3 = (areas3 >= 1) & (areas3 < min3)
+                    drop3[0] = False
+                    rem3_mask = drop3[lab3]
+
+            rem2 = int(np.count_nonzero(rem2_mask))
+            rem3 = int(np.count_nonzero(rem3_mask))
+            if rem2 > 0 or rem3 > 0:
+                self._push_undo_locked()
+                if rem2 > 0:
+                    free_near = cv2.dilate((self.log_odds_2d < -0.35).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+                    self.log_odds_2d[rem2_mask & free_near] = -1.5
+                    self.log_odds_2d[rem2_mask & (~free_near)] = 0.0
+                if rem3 > 0:
+                    self.obs_3d[rem3_mask] = 0.0
+                    self.height_3d[rem3_mask] = 0.0
+                self._score_dirty = True
+                self._map_seq += 1
+                self._cache_seq = -1
+                self._cache_3d_seq = -1
+        return {"removed_2d": rem2, "removed_3d": rem3}
+
+    # ------------------------------------------------------------ scan matcher & fusion
+    def set_enrich_3d(self, enabled):
+        with self.lock:
+            self.enrich_3d = bool(enabled)
+            self._map_seq += 1
+
+    def _ensure_score_field(self):
+        if self._score_dirty or self._score_field is None:
+            occ = ((self.log_odds_2d > 0.60) | (self.obs_3d > 1.35)).astype(np.float32)
+            self._score_field = cv2.GaussianBlur(occ, (7, 7), 1.5)
+            self._sf_coarse = cv2.GaussianBlur(occ, (15, 15), 3.8)
+            self._wall_hard = (self.log_odds_2d > 0.75).astype(np.float32)
+            o3_bin = (self.obs_3d > 1.0).astype(np.float32)
+            self._sf_3d = cv2.GaussianBlur(o3_bin, (9, 9), 2.0) if np.any(o3_bin) else None
+            self._score_dirty = False
+
+    def _eval_pose_q(self, rx, ry, px, py, th):
+        self._ensure_score_field()
+        sf = self._score_field
+        k = len(rx)
+        if k < 12:
+            return 0.0
+        if k > 96:
+            idx = np.linspace(0, k - 1, 96, dtype=np.int32)
+            rx, ry = rx[idx], ry[idx]
+        peak = max(0.20, float(sf.max()))
+        ct, st = math.cos(th), math.sin(th)
+        wx = px + rx * ct + ry * st
+        wy = py - rx * st + ry * ct
+        col = np.clip(np.rint(ORIGIN + wx / RES).astype(np.int32), 0, GRID_SIZE - 1)
+        row = np.clip(np.rint(ORIGIN - wy / RES).astype(np.int32), 0, GRID_SIZE - 1)
+        return float(sf[row, col].sum()) / max(1e-6, len(rx) * peak)
+
+    def relocalize(self, angles_rad=None, dists_m=None, hp_pts_3d=None):
+        """360° Global Localization (LD19 2D + HP60C 3D balandlik ajratish)."""
+        t0 = time.perf_counter()
+        if angles_rad is None or dists_m is None:
+            if self.lidar is None or not self.lidar.ok:
+                return {"ok": False, "error": "LD19 LiDAR kutilmoqda", "pose": self.status()["pose"], "match_q": self.last_match_q, "ms": 0.0}
+            angles_rad, dists_m, _ = self.lidar.scan_polar()
+        if hp_pts_3d is None and self.depth_cam is not None and self.depth_cam.ok:
+            pts, _ = self.depth_cam.obstacle_points_3d(max_pts=200)
+            if pts.size > 0:
+                hp_pts_3d = pts
+
+        angs = np.asarray(angles_rad, dtype=np.float32)
+        dists = np.asarray(dists_m, dtype=np.float32)
+        ok = np.isfinite(dists) & (dists >= 0.15) & (dists <= 6.5)
+        angs, dists = angs[ok], dists[ok]
+        if angs.size < 16:
+            return {"ok": False, "error": "Yetarli LD19 nuqta yo'q", "pose": self.status()["pose"], "match_q": self.last_match_q, "ms": 0.0}
+
+        rx_all = dists * np.sin(angs)
+        ry_all = dists * np.cos(angs)
+
+        with self.lock:
+            if not self.has_map:
+                return {"ok": False, "error": "Saqlangan xarita yo'q", "pose": self.status()["pose"], "match_q": 0.0, "ms": 0.0}
+            self._ensure_score_field()
+            lo = self.log_odds_2d.copy()
+            sf_coarse = self._sf_coarse.copy()
+            sf_sharp = self._score_field.copy()
+            wall_hard = self._wall_hard.copy()
+            sf_3d = self._sf_3d.copy() if self._sf_3d is not None else None
+            h3_map = self.height_3d.copy()
+
+        # Build candidate robot positions inside explored free space (8-cell = 0.40 m stride)
+        free_m = (lo < -0.35).astype(np.uint8)
+        if int(np.count_nonzero(free_m)) < 20:
+            occ_ys, occ_xs = np.nonzero(lo > 0.60)
+            free_m = np.zeros_like(lo, dtype=np.uint8)
+            if occ_ys.size > 0:
+                free_m[occ_ys.min():occ_ys.max() + 1, occ_xs.min():occ_xs.max() + 1] = 1
+        k_er = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+        free_e = cv2.erode(free_m, k_er)
+        if int(np.count_nonzero(free_e)) < 12:
+            free_e = free_m
+        sub = free_e[::8, ::8]
+        rs_s, cs_s = np.nonzero(sub > 0)
+        if rs_s.size == 0:
+            rs_s, cs_s = np.nonzero(free_m[::4, ::4] > 0)
+            rs = rs_s * 4
+            cs = cs_s * 4
+        else:
+            rs = rs_s * 8
+            cs = cs_s * 8
+        if rs.size == 0:
+            return {"ok": False, "error": "Xaritada bo'sh joy topilmadi", "pose": self.status()["pose"], "match_q": 0.0, "ms": 0.0}
+        if rs.size > 650:
+            pick = np.linspace(0, rs.size - 1, 650, dtype=np.int32)
+            rs, cs = rs[pick], cs[pick]
+        cand_x = ((cs - ORIGIN) * RES).astype(np.float32)[:, None]
+        cand_y = ((ORIGIN - rs) * RES).astype(np.float32)[:, None]
+
+        # Stage 1: full 360 deg coarse grid search (48 rays, 36 headings @ 10 deg)
+        idx_c = np.linspace(0, len(rx_all) - 1, min(48, len(rx_all)), dtype=np.int32)
+        rx_c, ry_c = rx_all[idx_c], ry_all[idx_c]
+        d_c = np.hypot(rx_c, ry_c)
+        mid_mask = d_c >= 0.70
+        mx_c = (0.5 * rx_c[mid_mask]) if np.any(mid_mask) else np.empty(0, dtype=np.float32)
+        my_c = (0.5 * ry_c[mid_mask]) if np.any(mid_mask) else np.empty(0, dtype=np.float32)
+        peak_c = max(0.20, float(sf_coarse.max()))
+
+        raw_cands = []
+        for deg in range(0, 360, 10):
+            th = math.radians(deg)
+            ct, st = math.cos(th), math.sin(th)
+            wx = cand_x + (rx_c * ct + ry_c * st)[None, :]
+            wy = cand_y + (-rx_c * st + ry_c * ct)[None, :]
+            col = np.clip(np.rint(ORIGIN + wx / RES).astype(np.int32), 0, GRID_SIZE - 1)
+            row = np.clip(np.rint(ORIGIN - wy / RES).astype(np.int32), 0, GRID_SIZE - 1)
+            scores = sf_coarse[row, col].sum(axis=1)
+            if mx_c.size > 0:
+                mwx = cand_x + (mx_c * ct + my_c * st)[None, :]
+                mwy = cand_y + (-mx_c * st + my_c * ct)[None, :]
+                mc = np.clip(np.rint(ORIGIN + mwx / RES).astype(np.int32), 0, GRID_SIZE - 1)
+                mr = np.clip(np.rint(ORIGIN - mwy / RES).astype(np.int32), 0, GRID_SIZE - 1)
+                scores = scores - 1.8 * peak_c * wall_hard[mr, mc].sum(axis=1)
+            top_n = min(2, scores.size)
+            top_idx = np.argpartition(scores, -top_n)[-top_n:]
+            for bi in top_idx:
+                raw_cands.append((float(scores[bi]), float(cand_x[bi, 0]), float(cand_y[bi, 0]), th))
+
+        raw_cands.sort(key=lambda t: t[0], reverse=True)
+        chosen = []
+        for sc, x, y, th in raw_cands:
+            distinct = True
+            for _, ex, ey, eth in chosen:
+                if math.hypot(x - ex, y - ey) < 0.50 and abs(math.degrees(_wrap_angle(th - eth))) < 25.0:
+                    distinct = False
+                    break
+            if distinct:
+                chosen.append((sc, x, y, th))
+                if len(chosen) >= 8:
+                    break
+
+        # Stage 2: sharp 2D refinement + HP60C 3D height disambiguation
+        idx_f = np.linspace(0, len(rx_all) - 1, min(96, len(rx_all)), dtype=np.int32)
+        rx_f, ry_f = rx_all[idx_f], ry_all[idx_f]
+        d_f = np.hypot(rx_f, ry_f)
+        mf_mask = d_f >= 0.70
+        mx_f = (0.5 * rx_f[mf_mask]) if np.any(mf_mask) else np.empty(0, dtype=np.float32)
+        my_f = (0.5 * ry_f[mf_mask]) if np.any(mf_mask) else np.empty(0, dtype=np.float32)
+        peak_f = max(0.20, float(sf_sharp.max()))
+        norm_f = max(1e-6, len(rx_f) * peak_f)
+
+        hp_use = None
+        if hp_pts_3d is not None and sf_3d is not None and len(hp_pts_3d) >= 8:
+            p3 = np.asarray(hp_pts_3d, dtype=np.float32)
+            if p3.ndim == 2 and p3.shape[1] >= 3:
+                mk3 = np.isfinite(p3[:, 1]) & (p3[:, 1] >= 0.20) & (p3[:, 1] <= 2.50)
+                p3 = p3[mk3]
+                if len(p3) >= 8:
+                    if len(p3) > 60:
+                        p3 = p3[np.linspace(0, len(p3) - 1, 60, dtype=np.int32)]
+                    hp_use = p3
+
+        def _refine(c_px, c_py, c_th, ang_offs_deg, xy_offs):
+            best_s = -1e9
+            best_p = (c_px, c_py, c_th)
+            gx, gy = np.meshgrid(xy_offs, xy_offs)
+            dx = gx.ravel()[:, None]
+            dy = gy.ravel()[:, None]
+            for ad in ang_offs_deg:
+                th = c_th + math.radians(float(ad))
+                ct, st = math.cos(th), math.sin(th)
+                wx = (c_px + rx_f * ct + ry_f * st)[None, :] + dx
+                wy = (c_py - rx_f * st + ry_f * ct)[None, :] + dy
+                col = np.clip(np.rint(ORIGIN + wx / RES).astype(np.int32), 0, GRID_SIZE - 1)
+                row = np.clip(np.rint(ORIGIN - wy / RES).astype(np.int32), 0, GRID_SIZE - 1)
+                scs = sf_sharp[row, col].sum(axis=1)
+                bi = int(np.argmax(scs))
+                if float(scs[bi]) > best_s:
+                    best_s = float(scs[bi])
+                    best_p = (c_px + float(dx[bi, 0]), c_py + float(dy[bi, 0]), _wrap_angle(th))
+            return best_p[0], best_p[1], best_p[2], best_s
+
+        m_ang = np.linspace(-12.0, 12.0, 13)
+        m_xy = np.linspace(-0.24, 0.24, 5)
+        f_ang = np.linspace(-3.0, 3.0, 7)
+        f_xy = np.linspace(-0.06, 0.06, 5)
+
+        best_total = -1e9
+        best_res = (self.px, self.py, self.th, 0.0)
+        for _, cx, cy, cth in chosen:
+            mx, my, mth, _ = _refine(cx, cy, cth, m_ang, m_xy)
+            fx, fy, fth, f_sc = _refine(mx, my, mth, f_ang, f_xy)
+            q_2d = f_sc / norm_f
+            pen = 0.0
+            if mx_f.size > 0:
+                ct, st = math.cos(fth), math.sin(fth)
+                mc = np.clip(np.rint(ORIGIN + (fx + mx_f * ct + my_f * st) / RES).astype(np.int32), 0, GRID_SIZE - 1)
+                mr = np.clip(np.rint(ORIGIN - (fy - mx_f * st + my_f * ct) / RES).astype(np.int32), 0, GRID_SIZE - 1)
+                pen = 0.02 * float(wall_hard[mr, mc].sum())
+            q_3d = 0.0
+            if hp_use is not None:
+                ct, st = math.cos(fth), math.sin(fth)
+                rx3 = hp_use[:, 0]
+                ry3 = hp_use[:, 1] + HP60C_FWD_OFFSET
+                rh3 = hp_use[:, 2]
+                c3 = np.clip(np.rint(ORIGIN + (fx + rx3 * ct + ry3 * st) / RES).astype(np.int32), 0, GRID_SIZE - 1)
+                r3 = np.clip(np.rint(ORIGIN - (fy - rx3 * st + ry3 * ct) / RES).astype(np.int32), 0, GRID_SIZE - 1)
+                ov = sf_3d[r3, c3]
+                h_map = h3_map[r3, c3]
+                h_ok = np.where(h_map > 0.05, np.exp(-np.abs(rh3 - h_map) / 0.30), 0.35)
+                q_3d = float(np.mean(ov * h_ok)) / max(0.20, float(sf_3d.max()))
+            total = q_2d - pen + 0.25 * q_3d
+            if total > best_total:
+                best_total = total
+                best_res = (fx, fy, fth, q_2d)
+
+        bx, by, bth, bq = best_res
+        ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        with self.lock:
+            self.px, self.py, self.th = bx, by, bth
+            self.last_match_q = round(bq, 3)
+            self.localized = bool(bq >= 0.28)
+            self._need_global_reloc = False
+            self._low_q_streak = 0
+            self._still_scans = 0
+            self._last_rx = rx_all
+            self._last_ry = ry_all
+            self.trail.clear()
+            self.trail.append((self.px, self.py))
+            self._last_reloc_ms = ms
+            self._map_seq += 1
+            loc_ok = self.localized
+            pose_out = {"x": round(self.px, 2), "y": round(self.py, 2), "deg": round(math.degrees(self.th), 1)}
+        if loc_ok and self.wp_path:
+            try:
+                self._save_waypoints()
+            except Exception:
+                pass
+        return {"ok": loc_ok, "pose": pose_out, "match_q": round(bq, 3), "ms": ms}
+
+    def _match_pose(self, rx, ry):
+        """2-bosqichli vektorlashgan scan-to-map qidiruv (qo'pol + aniq + qayta qulflash)."""
+        self._ensure_score_field()
+        sf = self._score_field
+        k = len(rx)
+        if k < 12:
+            return self.px, self.py, self.th, 0.0
+        if k > 96:
+            idx = np.linspace(0, k - 1, 96, dtype=np.int32)
+            rx, ry = rx[idx], ry[idx]
+        peak = max(0.20, float(sf.max()))
+        norm_div = max(1e-6, len(rx) * peak)
+
+        def search(c_px, c_py, c_th, ang_offs_deg, xy_offs):
+            best_sc = -1.0
+            best_pose = (c_px, c_py, c_th)
+            gx, gy = np.meshgrid(xy_offs, xy_offs)
+            dx = gx.ravel()[:, None]
+            dy = gy.ravel()[:, None]
+            for ad in ang_offs_deg:
+                th = c_th + math.radians(float(ad))
+                ct, st = math.cos(th), math.sin(th)
+                wx = (c_px + rx * ct + ry * st)[None, :] + dx
+                wy = (c_py - rx * st + ry * ct)[None, :] + dy
+                col = np.clip(np.rint(ORIGIN + wx / RES).astype(np.int32), 0, GRID_SIZE - 1)
+                row = np.clip(np.rint(ORIGIN - wy / RES).astype(np.int32), 0, GRID_SIZE - 1)
+                scores = sf[row, col].sum(axis=1)
+                bi = int(np.argmax(scores))
+                sc = float(scores[bi])
+                if sc > best_sc:
+                    best_sc = sc
+                    best_pose = (c_px + float(dx[bi, 0]), c_py + float(dy[bi, 0]), _wrap_angle(th))
+            return best_pose[0], best_pose[1], best_pose[2], best_sc
+
+        base_px, base_py, base_th = self.px, self.py, self.th
+        _, _, _, base_sc = search(base_px, base_py, base_th, (0.0,), (0.0,))
+        base_q = base_sc / norm_div
+
+        # Coarse search (-30..+30 deg @ 3 deg, -0.24..+0.24 m @ 0.12 m)
+        c_ang = np.linspace(-30.0, 30.0, 21)
+        c_xy = np.linspace(-0.24, 0.24, 5)
+        bp_x, bp_y, bp_th, _ = search(base_px, base_py, base_th, c_ang, c_xy)
+        # Fine search (-4..+4 deg @ 1 deg, -0.06..+0.06 m @ 0.03 m)
+        f_ang = np.linspace(-4.0, 4.0, 9)
+        f_xy = np.linspace(-0.06, 0.06, 5)
+        fp_x, fp_y, fp_th, f_sc = search(bp_x, bp_y, bp_th, f_ang, f_xy)
+        q = f_sc / norm_div
+
+        # Wider re-lock search if quality is weak
+        if q < 0.28:
+            w_ang = np.linspace(-60.0, 60.0, 25)
+            w_xy = np.linspace(-0.30, 0.30, 5)
+            wp_x, wp_y, wp_th, _ = search(base_px, base_py, base_th, w_ang, w_xy)
+            wf_x, wf_y, wf_th, wf_sc = search(wp_x, wp_y, wp_th, f_ang, f_xy)
+            if wf_sc > f_sc:
+                fp_x, fp_y, fp_th, f_sc = wf_x, wf_y, wf_th, wf_sc
+                q = f_sc / norm_div
+
+        if f_sc > base_sc * 1.04 + 0.25:
+            return fp_x, fp_y, fp_th, q
+        return base_px, base_py, base_th, base_q
+
+    def _integrate_2d(self, px, py, th, rx, ry):
+        rc, rr = _world_to_cell(px, py)
+        if not (0 <= rc < GRID_SIZE and 0 <= rr < GRID_SIZE):
+            return
+        r_len = np.hypot(rx, ry)
+        keep = (r_len >= 0.18) & (r_len <= 5.8)
+        rx, ry = rx[keep], ry[keep]
+        if rx.size == 0:
+            return
+        ct, st = math.cos(th), math.sin(th)
+        wx = px + rx * ct + ry * st
+        wy = py - rx * st + ry * ct
+        hc = np.rint(ORIGIN + wx / RES).astype(np.int32)
+        hr = np.rint(ORIGIN - wy / RES).astype(np.int32)
+        ok = (hc >= 0) & (hc < GRID_SIZE) & (hr >= 0) & (hr < GRID_SIZE)
+        hc, hr = hc[ok], hr[ok]
+        if hc.size == 0:
+            return
+
+        free_mask = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.uint8)
+        for c, r in zip(hc.tolist(), hr.tolist()):
+            cv2.line(free_mask, (rc, rr), (c, r), 1, 1)
+        # Clear hit cells from free mask so hits get +L_OCC cleanly
+        free_mask[hr, hc] = 0
+        self.log_odds_2d[free_mask > 0] = np.maximum(L_MIN, self.log_odds_2d[free_mask > 0] + L_FREE)
+        self.log_odds_2d[hr, hc] = np.minimum(L_MAX, self.log_odds_2d[hr, hc] + L_OCC)
+        self._score_dirty = True
+
+    def _integrate_3d(self, px, py, th, hp_pts_3d):
+        if hp_pts_3d is None or len(hp_pts_3d) == 0:
+            return
+        pts = np.asarray(hp_pts_3d, dtype=np.float32)
+        if pts.ndim != 2 or pts.shape[1] < 3:
+            return
+        rfwd_raw = pts[:, 1]
+        rh_raw = pts[:, 2]
+        keep = np.isfinite(rfwd_raw) & (rfwd_raw >= 0.20) & (rfwd_raw <= 2.50) & (rh_raw >= 0.08) & (rh_raw <= 1.80)
+        pts = pts[keep]
+        if pts.shape[0] == 0:
+            return
+        rx = pts[:, 0]
+        rfwd = pts[:, 1] + HP60C_FWD_OFFSET
+        rh = pts[:, 2]
+        ct, st = math.cos(th), math.sin(th)
+        wx = px + rx * ct + rfwd * st
+        wy = py - rx * st + rfwd * ct
+        hc = np.rint(ORIGIN + wx / RES).astype(np.int32)
+        hr = np.rint(ORIGIN - wy / RES).astype(np.int32)
+        ok = (hc >= 0) & (hc < GRID_SIZE) & (hr >= 0) & (hr < GRID_SIZE)
+        if not np.any(ok):
+            return
+        hc, hr, rh = hc[ok], hr[ok], rh[ok]
+        np.maximum.at(self.height_3d, (hr, hc), np.clip(rh, 0.0, 2.0))
+        low_m = rh <= (ROBOT_L + 0.15)
+        if np.any(low_m):
+            self.obs_3d[hr[low_m], hc[low_m]] = np.minimum(OBS_3D_MAX, self.obs_3d[hr[low_m], hc[low_m]] + OBS_3D_HIT)
+            self._score_dirty = True
+
+    def update_scan(self, angles_rad, dists_m, hp_pts_3d=None, esp_moving=True, esp_rotating=False, now=None):
+        """Bitta LD19 360° skan + ixtiyoriy HP60C 3D to'siqlarni xaritaga birlashtiradi."""
+        t0 = time.perf_counter()
+        angs = np.asarray(angles_rad, dtype=np.float32)
+        dists = np.asarray(dists_m, dtype=np.float32)
+        ok = np.isfinite(dists) & (dists >= 0.12) & (dists <= 8.0)
+        angs, dists = angs[ok], dists[ok]
+        if angs.size < 12:
+            return False
+
+        # Local sensor coords: x right (+sin), y fwd (+cos)
+        rx = dists * np.sin(angs)
+        ry = dists * np.cos(angs)
+        ts = time.time() if now is None else float(now)
+
+        with self.lock:
+            self._last_rx = rx
+            self._last_ry = ry
+            if not self.has_map:
+                self.px = self.py = self.th = 0.0
+                self._integrate_2d(0.0, 0.0, 0.0, rx, ry)
+                self._integrate_3d(0.0, 0.0, 0.0, hp_pts_3d)
+                self.has_map = True
+                self.localized = True
+                self._kf_pose = (0.0, 0.0, 0.0)
+                self._still_scans = 1
+                self.last_match_q = 1.0
+                self.trail.append((0.0, 0.0))
+                self.scan_count += 1
+                self._map_seq += 1
+                self.last_match_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+                return True
+
+            q = self.last_match_q
+            if esp_moving or self._still_scans < 3:
+                nx, ny, nth, q = self._match_pose(rx, ry)
+                if q >= 0.24:
+                    self.px, self.py, self.th = nx, ny, nth
+                    self.localized = True
+                    self._low_q_streak = 0
+                elif self.mode == "localize" and esp_moving:
+                    self._low_q_streak += 1
+                    if self._low_q_streak >= 3:
+                        self._need_global_reloc = True
+                self.last_match_q = round(q, 3)
+                if esp_moving:
+                    self._still_scans = 0
+                elif self.mode == "localize":
+                    self._still_scans += 1
+            elif self.mode == "localize" and (ts - self._last_check_t) >= 1.5:
+                self._last_check_t = ts
+                q_chk = self._eval_pose_q(rx, ry, self.px, self.py, self.th)
+                self.last_match_q = round(q_chk, 3)
+                q = q_chk
+                if q_chk < 0.26:
+                    self._low_q_streak += 1
+                    if self._low_q_streak >= 2:
+                        self._need_global_reloc = True
+                else:
+                    self._low_q_streak = 0
+                    self.localized = True
+
+            if self.mode == "mapping" and (not self.map_locked):
+                moved = (
+                    self._kf_pose is None
+                    or math.hypot(self.px - self._kf_pose[0], self.py - self._kf_pose[1]) >= 0.06
+                    or abs(math.degrees(_wrap_angle(self.th - self._kf_pose[2]))) >= 5.0
+                )
+                if moved:
+                    self._still_scans = 0
+                if q >= 0.28 and (not esp_rotating) and (moved or ((not esp_moving) and self._still_scans < 3)):
+                    self._integrate_2d(self.px, self.py, self.th, rx, ry)
+                    self._kf_pose = (self.px, self.py, self.th)
+                    if not esp_moving:
+                        self._still_scans += 1
+                if hp_pts_3d is not None and q >= 0.28 and (not esp_rotating) and ((not esp_moving) or self.esp is None):
+                    self._integrate_3d(self.px, self.py, self.th, hp_pts_3d)
+            elif self.enrich_3d and self.has_map and self.localized and hp_pts_3d is not None and q >= 0.32 and (not esp_rotating) and ((not esp_moving) or self.esp is None):
+                self._integrate_3d(self.px, self.py, self.th, hp_pts_3d)
+
+            if not self.trail or math.hypot(self.px - self.trail[-1][0], self.py - self.trail[-1][1]) >= 0.08:
+                self.trail.append((self.px, self.py))
+            self.scan_count += 1
+            self._map_seq += 1
+            self.last_match_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+            return True
+
+    # ------------------------------------------------------------ waypoints
+    def list_waypoints(self):
+        with self.lock:
+            return [dict(w) for w in self.waypoints]
+
+    def add_waypoint(self, name=None, x=None, y=None, yaw=None, u=None, v=None, use_robot=False):
+        with self.lock:
+            if use_robot:
+                wx, wy, wyaw = self.px, self.py, self.th
+            elif u is not None and v is not None:
+                xmin, xmax, ymin, ymax = self._view_bounds
+                uu = _clamp(float(u), 0.0, 1.0)
+                vv = _clamp(float(v), 0.0, 1.0)
+                wx = xmin + uu * (xmax - xmin)
+                wy = ymax - vv * (ymax - ymin)
+                wyaw = 0.0 if yaw is None else float(yaw)
+            elif x is not None and y is not None:
+                wx, wy = float(x), float(y)
+                wyaw = 0.0 if yaw is None else float(yaw)
+            else:
+                raise ValueError("x/y, u/v yoki use_robot kerak")
+            num = self._next_wp_num
+            self._next_wp_num += 1
+            wid = f"WP_{num}"
+            wname = (str(name or "").strip() or f"Nuqta {num}")[:36]
+            rec = {"id": wid, "name": wname, "x": round(wx, 3), "y": round(wy, 3), "yaw": round(wyaw, 3)}
+            self.waypoints.append(rec)
+            self._map_seq += 1
+        self._save_waypoints()
+        return rec
+
+    def delete_waypoint(self, wid):
+        with self.lock:
+            before = len(self.waypoints)
+            self.waypoints = [w for w in self.waypoints if w["id"] != wid]
+            changed = len(self.waypoints) != before
+            if changed:
+                self._map_seq += 1
+        if changed:
+            self._save_waypoints()
+        return changed
+
+    def _find_wp(self, wid):
+        for w in self.waypoints:
+            if w["id"] == wid:
+                return w
+        return None
+
+    def set_config(self, bypass_wait_s=None):
+        with self.lock:
+            if bypass_wait_s is not None:
+                self.bypass_wait_s = round(float(_clamp(float(bypass_wait_s), 3.0, 15.0)), 1)
+
+    def _stamp_dynamic_obstacle(self, px, py, th, front_m, now):
+        """Oldindagi vaqtinchalik to'siqni _dyn_until qatlamiga yozadi (xaritani buzmaydi)."""
+        exp = float(now) + DYN_TTL_S
+        ct, st = math.cos(th), math.sin(th)
+        wxs = []
+        wys = []
+        # Include live LD19 front arc points when available
+        if self.lidar is not None and self.lidar.ok:
+            angs, dists, _ = self.lidar.scan_polar()
+            if angs.size > 0:
+                max_d = min(1.30, float(front_m) + 0.70)
+                m = (np.cos(angs) > 0.55) & (dists >= 0.15) & (dists <= max_d)
+                if np.any(m):
+                    rx = dists[m] * np.sin(angs[m])
+                    ry = dists[m] * np.cos(angs[m])
+                    wxs.append(px + rx * ct + ry * st)
+                    wys.append(py - rx * st + ry * ct)
+        # Always stamp a compact synthetic block right ahead of the front bumper
+        d0 = _clamp(float(front_m), 0.15, 0.90) + HP60C_FWD_OFFSET
+        gx, gy = np.meshgrid(
+            np.arange(-0.20, 0.21, 0.05, dtype=np.float32),
+            np.arange(d0, d0 + 0.31, 0.05, dtype=np.float32),
+        )
+        rx_b = gx.ravel()
+        ry_b = gy.ravel()
+        wxs.append(px + rx_b * ct + ry_b * st)
+        wys.append(py - rx_b * st + ry_b * ct)
+
+        wx = np.concatenate(wxs)
+        wy = np.concatenate(wys)
+        # Exclude cells within 0.26 m of robot center so robot does not trap itself
+        far = np.hypot(wx - px, wy - py) >= 0.26
+        wx, wy = wx[far], wy[far]
+        if wx.size == 0:
+            return
+        hc = np.rint(ORIGIN + wx / RES).astype(np.int32)
+        hr = np.rint(ORIGIN - wy / RES).astype(np.int32)
+        ok = (hc >= 0) & (hc < GRID_SIZE) & (hr >= 0) & (hr < GRID_SIZE)
+        if not np.any(ok):
+            return
+        with self.lock:
+            np.maximum.at(self._dyn_until, (hr[ok], hc[ok]), exp)
+            self._map_seq += 1
+
+    # ------------------------------------------------------------ A* path planning (50×50 cm)
+    def _build_inflated_costmap(self, now=None):
+        ts = time.time() if now is None else float(now)
+        occ = ((self.log_odds_2d > 0.75) | (self.obs_3d > 1.35) | (self._dyn_until > ts)).astype(np.uint8)
+        rad_px = int(math.ceil(INFLATE_M / RES))
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rad_px + 1, 2 * rad_px + 1))
+        inflated = cv2.dilate(occ, k)
+        free = (inflated == 0).astype(np.uint8)
+        dist_m = cv2.distanceTransform(free, cv2.DIST_L2, 3) * RES
+        return inflated, dist_m
+
+    @staticmethod
+    def _nudge_free(inflated, c, r, max_rad=20):
+        c = max(0, min(GRID_SIZE - 1, c))
+        r = max(0, min(GRID_SIZE - 1, r))
+        if inflated[r, c] == 0:
+            return c, r
+        r0, r1 = max(0, r - max_rad), min(GRID_SIZE, r + max_rad + 1)
+        c0, c1 = max(0, c - max_rad), min(GRID_SIZE, c + max_rad + 1)
+        sub = inflated[r0:r1, c0:c1]
+        ys, xs = np.nonzero(sub == 0)
+        if ys.size == 0:
+            return None
+        d2 = (xs + c0 - c) ** 2 + (ys + r0 - r) ** 2
+        bi = int(np.argmin(d2))
+        return int(xs[bi] + c0), int(ys[bi] + r0)
+
+    @staticmethod
+    def _line_clear(inflated, c0, r0, c1, r1):
+        """Ikki katak orasidagi to'g'ri chiziq to'siqlardan xolimi."""
+        n = max(abs(c1 - c0), abs(r1 - r0)) + 1
+        cs = np.rint(np.linspace(c0, c1, n)).astype(np.int32)
+        rs = np.rint(np.linspace(r0, r1, n)).astype(np.int32)
+        cs = np.clip(cs, 0, GRID_SIZE - 1)
+        rs = np.clip(rs, 0, GRID_SIZE - 1)
+        return bool(np.all(inflated[rs, cs] == 0))
+
+    def plan_path(self, goal_x, goal_y, now=None):
+        """50×50 sm robot uchun to'g'ri chiziqli (yoki string-pulled A*) xavfsiz yo'l."""
+        with self.lock:
+            sx, sy = self.px, self.py
+            inflated, dist_m = self._build_inflated_costmap(now=now)
+
+        sc, sr = _world_to_cell(sx, sy)
+        gc, gr = _world_to_cell(goal_x, goal_y)
+        start = self._nudge_free(inflated, sc, sr, max_rad=18)
+        goal = self._nudge_free(inflated, gc, gr, max_rad=22)
+        if start is None or goal is None:
+            return []
+
+        start_w = (round(float(sx), 3), round(float(sy), 3))
+        start_nudged = (start != (sc, sr))
+        sx_f, sy_f = _cell_to_world(*start)
+        start_free_w = (round(float(sx_f), 3), round(float(sy_f), 3))
+        if (gc, gr) == goal:
+            end_w = (round(float(goal_x), 3), round(float(goal_y), 3))
+        else:
+            gx, gy = _cell_to_world(*goal)
+            end_w = (round(float(gx), 3), round(float(gy), 3))
+
+        if start == goal:
+            return [start_w, end_w] if math.hypot(end_w[0] - start_w[0], end_w[1] - start_w[1]) > 0.05 else [end_w]
+
+        # Direct straight-line fast path when line-of-sight is completely clear
+        if self._line_clear(inflated, start[0], start[1], goal[0], goal[1]):
+            if (
+                start_nudged
+                and math.hypot(start_free_w[0] - start_w[0], start_free_w[1] - start_w[1]) >= 0.08
+                and math.hypot(end_w[0] - start_free_w[0], end_w[1] - start_free_w[1]) >= 0.08
+            ):
+                return [start_w, start_free_w, end_w]
+            return [start_w, end_w]
+
+        g_score = {start: 0.0}
+        came = {}
+        pq = [(math.hypot(goal[0] - start[0], goal[1] - start[1]), 0.0, start)]
+        nbrs = (
+            (1, 0, 1.0), (-1, 0, 1.0), (0, 1, 1.0), (0, -1, 1.0),
+            (1, 1, 1.4142), (-1, 1, 1.4142), (1, -1, 1.4142), (-1, -1, 1.4142),
+        )
+        found = False
+        iters = 0
+        max_iter = 60000
+        while pq and iters < max_iter:
+            iters += 1
+            _, cur_g, cur = heapq.heappop(pq)
+            if cur == goal:
+                found = True
+                break
+            if cur_g > g_score.get(cur, 1e18):
+                continue
+            cc, cr = cur
+            for dc, dr, step_cost in nbrs:
+                nc, nr = cc + dc, cr + dr
+                if not (0 <= nc < GRID_SIZE and 0 <= nr < GRID_SIZE):
+                    continue
+                if inflated[nr, nc] != 0:
+                    continue
+                # Gentle wall-avoidance preference (keeps segments straight)
+                clr = float(dist_m[nr, nc])
+                pen = 0.35 * max(0.0, 0.35 - clr)
+                ng = cur_g + step_cost + pen
+                nxt = (nc, nr)
+                if ng < g_score.get(nxt, 1e18):
+                    g_score[nxt] = ng
+                    came[nxt] = cur
+                    h = math.hypot(goal[0] - nc, goal[1] - nr)
+                    heapq.heappush(pq, (ng + h, ng, nxt))
+
+        if not found:
+            return []
+
+        raw = [goal]
+        cur = goal
+        while cur in came:
+            cur = came[cur]
+            raw.append(cur)
+        raw.reverse()
+
+        # Greedy line-of-sight string-pulling -> minimum straight segments
+        pulled = [raw[0]]
+        idx = 0
+        last_idx = len(raw) - 1
+        while idx < last_idx:
+            nxt_idx = idx + 1
+            for j in range(last_idx, idx, -1):
+                if self._line_clear(inflated, raw[idx][0], raw[idx][1], raw[j][0], raw[j][1]):
+                    nxt_idx = j
+                    break
+            pulled.append(raw[nxt_idx])
+            idx = nxt_idx
+
+        path = [start_w]
+        if start_nudged and math.hypot(start_free_w[0] - start_w[0], start_free_w[1] - start_w[1]) >= 0.08:
+            path.append(start_free_w)
+        for c, r in pulled[1:-1]:
+            wx, wy = _cell_to_world(c, r)
+            pt = (round(wx, 3), round(wy, 3))
+            if math.hypot(pt[0] - path[-1][0], pt[1] - path[-1][1]) >= 0.08:
+                path.append(pt)
+        if math.hypot(end_w[0] - path[-1][0], end_w[1] - path[-1][1]) >= 0.08:
+            path.append(end_w)
+        elif len(path) >= 2:
+            path[-1] = end_w
+        else:
+            path = [end_w]
+        return path
+
+    # ------------------------------------------------------------ map navigation
+    @property
+    def nav_active(self):
+        with self.lock:
+            return self.nav_state in ("DRIVING", "ARRIVED_WAIT")
+
+    def start_route(self, wp_ids):
+        clean = [str(x).strip() for x in (wp_ids or []) if self._find_wp(str(x).strip()) is not None]
+        if not clean:
+            raise ValueError("Kamida bitta nuqta tanlang")
+        first = self._find_wp(clean[0])
+        path = self.plan_path(first["x"], first["y"])
+        if not path:
+            raise ValueError(f"{first['name']} ga 50x50 sm robot uchun xavfsiz yo'l topilmadi")
+        with self.lock:
+            self.route_ids = clean
+            self.route_index = 0
+            self.active_path = path
+            self.nav_state = "DRIVING"
+            self.nav_hint = f"{first['name']} ga yo'l ({len(path)} nuqta)"
+            self._wait_until = None
+            self._last_l = self._last_r = 0
+            self._seg_idx = 0
+            self._pivoting = False
+            self._pivot_t = 0.0
+            self._block_since = None
+            self._block_announced = False
+            self._bypass_active = False
+            self._backup_until = 0.0
+            self._replan_after_backup = False
+            self._last_rem_s = -1
+            self._dyn_until.fill(0.0)
+            self._map_seq += 1
+        return f"{first['name']} ga yo'l oldim"
+
+    def goto_point(self, wp_id):
+        return self.start_route([wp_id])
+
+    def confirm_continue(self, now=None):
+        ts = time.time() if now is None else float(now)
+        with self.lock:
+            if self.nav_state != "ARRIVED_WAIT":
+                return False, None
+            return True, self._advance_locked(ts)
+
+    def stop_nav(self, reason="To'xtatildi"):
+        with self.lock:
+            was = self.nav_state in ("DRIVING", "ARRIVED_WAIT")
+            self.nav_state = "IDLE"
+            self.active_path = []
+            self.nav_hint = reason
+            self._last_l = self._last_r = 0
+            self._wait_until = None
+            self._seg_idx = 0
+            self._pivoting = False
+            self._pivot_t = 0.0
+            self._block_since = None
+            self._block_announced = False
+            self._bypass_active = False
+            self._backup_until = 0.0
+            self._replan_after_backup = False
+            self._last_rem_s = -1
+            self._dyn_until.fill(0.0)
+            self._map_seq += 1
+        return was
+
+    def _advance_locked(self, now):
+        self._wait_until = None
+        self.route_index += 1
+        if self.route_index >= len(self.route_ids):
+            self.nav_state = "COMPLETED"
+            self.active_path = []
+            self.nav_hint = "Barcha nuqtalar yakunlandi"
+            self._seg_idx = 0
+            self._pivoting = False
+            self._pivot_t = 0.0
+            self._block_since = None
+            self._block_announced = False
+            self._bypass_active = False
+            self._backup_until = 0.0
+            self._replan_after_backup = False
+            self._last_rem_s = -1
+            self._dyn_until.fill(0.0)
+            return "Barcha nuqtalarga yetib bordim"
+        nxt = self._find_wp(self.route_ids[self.route_index])
+        if nxt is None:
+            self.nav_state = "COMPLETED"
+            self._seg_idx = 0
+            self._pivoting = False
+            self._pivot_t = 0.0
+            self._block_since = None
+            self._block_announced = False
+            self._bypass_active = False
+            self._backup_until = 0.0
+            self._replan_after_backup = False
+            self._last_rem_s = -1
+            self._dyn_until.fill(0.0)
+            return "Yetkazib berish yakunlandi"
+        self.nav_state = "DRIVING"
+        self.nav_hint = f"{nxt['name']} ga yo'l rejalashtirilmoqda"
+        self.active_path = []
+        self._replan_t = 0.0
+        self._seg_idx = 0
+        self._pivoting = False
+        self._pivot_t = 0.0
+        self._block_since = None
+        self._block_announced = False
+        self._bypass_active = False
+        self._backup_until = 0.0
+        self._replan_after_backup = False
+        self._last_rem_s = -1
+        self._dyn_until.fill(0.0)
+        return f"Keyingi nuqta: {nxt['name']}"
+
+    def _ramp(self, tl, tr):
+        if tl == 0 and tr == 0:
+            self._last_l = self._last_r = 0
+            return "S"
+        nl = self._last_l + int(_clamp(tl - self._last_l, -MAX_STEP, MAX_STEP))
+        nr = self._last_r + int(_clamp(tr - self._last_r, -MAX_STEP, MAX_STEP))
+        self._last_l, self._last_r = nl, nr
+        return f"M,{nl},{nr}"
+
+    def nav_step(self, guard_scale, stop_dist, speed=160, now=None, front_m=None, back_m=None):
+        """To'g'ri chiziq (segment + Stanley CTE), kutish (5-10s) va aylanib o'tish."""
+        ts = time.time() if now is None else float(now)
+        front_eff = 0.25 if front_m is None else float(front_m)
+        back_eff = 2.0 if back_m is None else float(back_m)
+        pending_speech = None
+
+        with self.lock:
+            if self.nav_state == "ARRIVED_WAIT":
+                if self._wait_until is not None and ts >= self._wait_until:
+                    return self._ramp(0, 0), self._advance_locked(ts)
+                return self._ramp(0, 0), None
+            if self.nav_state != "DRIVING":
+                return None, None
+            if self.route_index >= len(self.route_ids):
+                self.nav_state = "COMPLETED"
+                return self._ramp(0, 0), "Yetkazib berish yakunlandi"
+            wp = self._find_wp(self.route_ids[self.route_index])
+            if wp is None:
+                self.nav_state = "COMPLETED"
+                return self._ramp(0, 0), None
+            px, py, th = self.px, self.py, self.th
+            path = list(self.active_path)
+            need_replan = not path
+
+        if need_replan:
+            new_path = self.plan_path(wp["x"], wp["y"], now=ts)
+            with self.lock:
+                self._replan_t = ts + 1.5
+                if new_path:
+                    self.active_path = new_path
+                    path = new_path
+                    self._seg_idx = 0
+                    self._pivoting = False
+                    self._map_seq += 1
+                else:
+                    self.nav_hint = f"To'siq: {wp['name']} ga yo'l topilmadi"
+                    return self._ramp(0, 0), None
+
+        goal_pt = path[-1] if path else (wp["x"], wp["y"])
+        dist_goal = math.hypot(goal_pt[0] - px, goal_pt[1] - py)
+        if dist_goal <= 0.22:
+            with self.lock:
+                self.nav_state = "ARRIVED_WAIT"
+                self.active_path = []
+                self._pivoting = False
+                self._block_since = None
+                self._block_announced = False
+                self._bypass_active = False
+                self._backup_until = 0.0
+                self._replan_after_backup = False
+                self._last_rem_s = -1
+                self._wait_until = (ts + self.dwell_sec) if self.dwell_sec > 0 else None
+                self.nav_hint = f"{wp['name']} ga yetib keldi"
+                self._map_seq += 1
+            return self._ramp(0, 0), f"{wp['name']} ga yetib keldim. Yukni oling."
+
+        # Active brief backup before pivoting onto a bypass path
+        with self.lock:
+            backing = ts < self._backup_until
+            need_replan_backup = (not backing) and self._replan_after_backup
+        if backing:
+            if back_eff >= 0.45:
+                with self.lock:
+                    self.nav_hint = f"{wp['name']}: aylanib o'tish uchun orqaga"
+                return self._ramp(-150, -150), None
+            with self.lock:
+                self._backup_until = 0.0
+                need_replan_backup = self._replan_after_backup
+        if need_replan_backup:
+            with self.lock:
+                self._replan_after_backup = False
+            new_path = self.plan_path(wp["x"], wp["y"], now=ts)
+            if new_path:
+                with self.lock:
+                    self.active_path = new_path
+                    path = new_path
+                    self._seg_idx = 0
+                    self._pivoting = False
+                    self._bypass_active = True
+                    self._map_seq += 1
+
+        def _compute_steering(cur_path):
+            with self.lock:
+                while len(cur_path) >= 2 and self._seg_idx < len(cur_path) - 2:
+                    ax, ay = cur_path[self._seg_idx]
+                    bx, by = cur_path[self._seg_idx + 1]
+                    dx, dy = bx - ax, by - ay
+                    seg_len2 = dx * dx + dy * dy
+                    t_proj = ((px - ax) * dx + (py - ay) * dy) / max(1e-6, seg_len2)
+                    if t_proj >= 0.95 or math.hypot(bx - px, by - py) <= 0.28:
+                        self._seg_idx += 1
+                    else:
+                        break
+                seg_idx = self._seg_idx
+            if len(cur_path) >= 2:
+                ax, ay = cur_path[seg_idx]
+                bx, by = cur_path[min(seg_idx + 1, len(cur_path) - 1)]
+            else:
+                ax, ay = px, py
+                bx, by = goal_pt
+            dx, dy = bx - ax, by - ay
+            seg_len = math.hypot(dx, dy)
+            dist_b = math.hypot(bx - px, by - py)
+            if seg_len < 0.10 or dist_b <= 0.55:
+                t_ang = math.atan2(bx - px, by - py)
+                cte_v = 0.0
+            else:
+                s_ang = math.atan2(dx, dy)
+                cte_v = ((px - ax) * dy - (py - ay) * dx) / seg_len
+                t_ang = _wrap_angle(s_ang + math.atan2(-1.6 * cte_v, 0.70))
+            return math.degrees(_wrap_angle(t_ang - th)), cte_v
+
+        err_deg, cte = _compute_steering(path)
+
+        is_blocked = (guard_scale == 0.0) or (front_eff <= max(float(stop_dist), 0.15))
+        with self.lock:
+            still_waiting = (self._block_since is not None) and (front_eff < max(float(stop_dist) + 0.18, 0.38))
+            blocked_now = is_blocked or still_waiting
+            allow_bypass_pivot = self._bypass_active and (self._pivoting or abs(err_deg) > 18.0)
+
+        if blocked_now:
+            if not allow_bypass_pivot:
+                with self.lock:
+                    if self._block_since is None:
+                        self._block_since = ts
+                        self._block_announced = False
+                        self._last_rem_s = -1
+                    waited = ts - self._block_since
+                    wait_lim = self.bypass_wait_s
+                    if waited < wait_lim:
+                        rem = max(0.0, wait_lim - waited)
+                        rem_i = int(math.ceil(rem))
+                        if not self._block_announced:
+                            self._block_announced = True
+                            pending_speech = "Oldinda to'siq, yo'l bering"
+                        self.nav_hint = f"To'siq: kutilmoqda ({rem_i}s) — {wp['name']}"
+                        if rem_i != self._last_rem_s:
+                            self._last_rem_s = rem_i
+                            self._map_seq += 1
+                        return self._ramp(0, 0), pending_speech
+
+                self._stamp_dynamic_obstacle(px, py, th, front_eff, ts)
+                if front_eff < 0.30 and back_eff >= 0.45:
+                    preview = self.plan_path(wp["x"], wp["y"], now=ts)
+                    with self.lock:
+                        if preview:
+                            self.active_path = preview
+                            self._seg_idx = 0
+                        self._backup_until = ts + 0.60
+                        self._replan_after_backup = True
+                        self._block_since = None
+                        self._block_announced = False
+                        self._last_rem_s = -1
+                        self._pivoting = False
+                        self._bypass_active = True
+                        self.nav_hint = f"{wp['name']}: aylanib o'tish uchun orqaga"
+                        self._map_seq += 1
+                    return self._ramp(-150, -150), "To'siqni aylanib o'tmoqdaman"
+
+                new_path = self.plan_path(wp["x"], wp["y"], now=ts)
+                if new_path:
+                    with self.lock:
+                        self.active_path = new_path
+                        path = new_path
+                        self._seg_idx = 0
+                        self._pivoting = False
+                        self._block_since = None
+                        self._block_announced = False
+                        self._last_rem_s = -1
+                        self._bypass_active = True
+                        self._map_seq += 1
+                        pending_speech = "To'siqni aylanib o'tmoqdaman"
+                    err_deg, cte = _compute_steering(path)
+                else:
+                    with self.lock:
+                        self._block_since = ts - max(0.0, self.bypass_wait_s - 3.0)
+                        self._last_rem_s = -1
+                        self.nav_hint = f"Aylanib o'tish yo'li yo'q — kutmoqda ({wp['name']})"
+                    return self._ramp(0, 0), None
+        else:
+            with self.lock:
+                self._block_since = None
+                self._block_announced = False
+                self._last_rem_s = -1
+
+        spd = int(_clamp(int(speed), MIN_PWM, MAX_PWM))
+
+        # Hysteresis pulsed pivot keeps SLAM angular lock crisp
+        with self.lock:
+            if not self._pivoting and abs(err_deg) > 18.0:
+                self._pivoting = True
+                self._pivot_t = ts
+            elif self._pivoting and abs(err_deg) <= 8.0:
+                self._pivoting = False
+            pivoting = self._pivoting
+            pivot_t = self._pivot_t
+
+        if pivoting:
+            phase = (ts - pivot_t) % 0.52
+            with self.lock:
+                self.nav_hint = f"{wp['name']}: burilish ({err_deg:+.0f}°)"
+            if phase < 0.26:
+                t_pwm = int(_clamp(round(spd * 0.85), 145, 168))
+                tl, tr = (t_pwm, -t_pwm) if err_deg > 0 else (-t_pwm, t_pwm)
+                self._last_l = self._last_r = 0
+                return f"M,{tl},{tr}", pending_speech
+            return self._ramp(0, 0), pending_speech
+
+        # Hard forward safety invariant: NEVER drive forward while blocked
+        if is_blocked:
+            with self.lock:
+                self.nav_hint = f"To'siq: to'xtab kutmoqda ({wp['name']})"
+            return self._ramp(0, 0), pending_speech
+
+        with self.lock:
+            if self._seg_idx >= 1 or (not self._pivoting and not is_blocked and front_eff >= 0.40):
+                self._bypass_active = False
+
+        base = int(_clamp(round(spd * (0.80 if guard_scale < 1.0 else 1.0)), MIN_PWM, MAX_PWM))
+        if dist_goal < 0.60:
+            base = min(base, max(MIN_PWM, 150))
+        diff = int(_clamp(round(err_deg * 2.2), -55, 55))
+        tl = int(_clamp(base + diff, 110, MAX_PWM))
+        tr = int(_clamp(base - diff, 110, MAX_PWM))
+
+        with self.lock:
+            self.nav_hint = f"{wp['name']}: {dist_goal:.2f}m (og'ish {err_deg:+.0f}°, chiziq {cte*100:+.0f}sm)"
+        return self._ramp(tl, tr), pending_speech
+
+    # ------------------------------------------------------------ status & JPEG renderer
+    def status(self):
+        with self.lock:
+            occ2d = int(np.count_nonzero(self.log_odds_2d > 0.75))
+            occ3d = int(np.count_nonzero(self.obs_3d > 1.35))
+            free_c = int(np.count_nonzero(self.log_odds_2d < -0.50))
+            target = self._find_wp(self.route_ids[self.route_index]) if (0 <= self.route_index < len(self.route_ids)) else None
+            return {
+                "mode": self.mode,
+                "has_map": self.has_map,
+                "map_locked": self.map_locked,
+                "localized": self.localized,
+                "enrich_3d": self.enrich_3d,
+                "reloc_ms": self._last_reloc_ms,
+                "pose": {"x": round(self.px, 2), "y": round(self.py, 2), "deg": round(math.degrees(self.th), 1)},
+                "robot_size_cm": [int(ROBOT_W * 100), int(ROBOT_L * 100)],
+                "inflate_m": INFLATE_M,
+                "scan_count": self.scan_count,
+                "match_ms": self.last_match_ms,
+                "match_q": self.last_match_q,
+                "cells_2d": occ2d,
+                "cells_3d": occ3d,
+                "cells_free": free_c,
+                "waypoints": [dict(w) for w in self.waypoints],
+                "nav_state": self.nav_state,
+                "nav_hint": self.nav_hint,
+                "target_name": target["name"] if target else None,
+                "path_len": len(self.active_path),
+                "bypass_wait_s": self.bypass_wait_s,
+                "blocked_sec": round(time.time() - self._block_since, 1) if self._block_since else 0.0,
+                "bypassing": self._bypass_active,
+                "undo_count": len(self._undo_stack),
+                "seq": self._map_seq,
+            }
+
+    def jpeg(self, size=600):
+        """2D (LD19) + 3D (HP60C) birlashgan interaktiv xarita (JPEG)."""
+        self._last_view_t = time.time()
+        if cv2 is None:
+            return None, self._map_seq
+        with self.lock:
+            if self._cache_seq == self._map_seq and self._cache_jpg is not None:
+                return self._cache_jpg, self._map_seq
+            seq = self._map_seq
+            lo = self.log_odds_2d.copy()
+            o3 = self.obs_3d.copy()
+            px, py, th = self.px, self.py, self.th
+            mode = self.mode
+            has_map = self.has_map
+            trail = list(self.trail)
+            path = list(self.active_path)
+            wps = [dict(w) for w in self.waypoints]
+            ms = self.last_match_ms
+            lrx = self._last_rx.copy()
+            lry = self._last_ry.copy()
+
+        # Auto-fit view window while keeping clean square bounds (default 12x12 m)
+        explored = (lo < -0.40) | (lo > 0.65) | (o3 > 1.0)
+        if np.any(explored):
+            rs, cs = np.nonzero(explored)
+            xs = (cs - ORIGIN) * RES
+            ys = (ORIGIN - rs) * RES
+            half = max(5.5, float(max(np.abs(xs).max(), np.abs(ys).max())) + 1.0)
+            half = min(10.0, math.ceil(half * 2.0) / 2.0)
+        else:
+            half = 6.0
+        xmin, xmax, ymin, ymax = -half, half, -half, half
+        with self.lock:
+            self._view_bounds = (xmin, xmax, ymin, ymax)
+
+        # Slice grid corresponding to bounds
+        c0 = max(0, int(round(ORIGIN + xmin / RES)))
+        c1 = min(GRID_SIZE, int(round(ORIGIN + xmax / RES)))
+        r0 = max(0, int(round(ORIGIN - ymax / RES)))
+        r1 = min(GRID_SIZE, int(round(ORIGIN - ymin / RES)))
+        lo_s = lo[r0:r1, c0:c1]
+        o3_s = o3[r0:r1, c0:c1]
+        dyn_s = self._dyn_until[r0:r1, c0:c1] > time.time()
+
+        canvas = np.full((lo_s.shape[0], lo_s.shape[1], 3), (18, 22, 28), dtype=np.uint8)
+        free_vis = (lo_s < -0.45).astype(np.uint8)
+        free_vis = cv2.morphologyEx(free_vis, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+        canvas[free_vis > 0] = (46, 56, 44)            # explored free floor
+        canvas[o3_s > 1.35] = (55, 165, 255)           # 3D HP60C obstacles (orange)
+        canvas[dyn_s] = (90, 75, 255)                  # temporary dynamic obstacle (red-magenta)
+        canvas[lo_s > 0.75] = (235, 240, 245)          # 2D LD19 walls (crisp white on top)
+
+        img = cv2.resize(canvas, (size, size), interpolation=cv2.INTER_NEAREST)
+
+        def to_px(wx, wy):
+            ix = int(round((wx - xmin) / (xmax - xmin) * size))
+            iy = int(round((ymax - wy) / (ymax - ymin) * size))
+            return ix, iy
+
+        # 1m metric grid lines
+        step = 1 if half <= 7.0 else 2
+        for g in range(-int(half), int(half) + 1, step):
+            x0, y0 = to_px(g, ymin)
+            x1, y1 = to_px(g, ymax)
+            cv2.line(img, (x0, y0), (x1, y1), (36, 44, 54), 1)
+            x0, y0 = to_px(xmin, g)
+            x1, y1 = to_px(xmax, g)
+            cv2.line(img, (x0, y0), (x1, y1), (36, 44, 54), 1)
+
+        # Trajectory trail
+        if len(trail) >= 2:
+            tpts = np.asarray([to_px(x, y) for x, y in trail], dtype=np.int32)
+            cv2.polylines(img, [tpts], False, (220, 165, 70), 2, cv2.LINE_AA)
+
+        # Planned A* path
+        if len(path) >= 2:
+            ppts = np.asarray([to_px(x, y) for x, y in path], dtype=np.int32)
+            cv2.polylines(img, [ppts], False, (255, 225, 45), 3, cv2.LINE_AA)
+
+        # Waypoints
+        for i, wp in enumerate(wps):
+            wx, wy = to_px(wp["x"], wp["y"])
+            cv2.circle(img, (wx, wy), 10, (0, 0, 0), -1, cv2.LINE_AA)
+            cv2.circle(img, (wx, wy), 8, (80, 235, 115), -1, cv2.LINE_AA)
+            lbl = wp.get("name", f"P{i+1}")
+            cv2.putText(img, lbl, (wx + 12, wy + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (0, 0, 0), 3, cv2.LINE_AA)
+            cv2.putText(img, lbl, (wx + 12, wy + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (140, 255, 175), 1, cv2.LINE_AA)
+
+        # Scaled 50x50 cm robot footprint
+        ct, st = math.cos(th), math.sin(th)
+        if lrx.size > 0:
+            lwx = px + lrx * ct + lry * st
+            lwy = py - lrx * st + lry * ct
+            for i in range(0, lrx.size, max(1, lrx.size // 220)):
+                lx, ly = to_px(float(lwx[i]), float(lwy[i]))
+                if 0 <= lx < size and 0 <= ly < size:
+                    cv2.circle(img, (lx, ly), 2, (85, 255, 125), -1)
+
+        hw, hl = ROBOT_W / 2.0, ROBOT_L / 2.0
+        corners = [(-hw, -hl), (hw, -hl), (hw, hl), (-hw, hl)]
+        rpts = np.asarray([to_px(px + cx_ * ct + cy_ * st, py - cx_ * st + cy_ * ct) for cx_, cy_ in corners], dtype=np.int32)
+        cv2.fillPoly(img, [rpts], (225, 200, 75))
+        cv2.polylines(img, [rpts], True, (255, 245, 190), 2, cv2.LINE_AA)
+        rcx, rcy = to_px(px, py)
+        fx, fy = to_px(px + 0.42 * st, py + 0.42 * ct)
+        cv2.arrowedLine(img, (rcx, rcy), (fx, fy), (255, 255, 255), 2, cv2.LINE_AA, tipLength=0.35)
+
+        # Legend & HUD (right-aligned so browser overlays on left never collide)
+        mode_lbl = "SAQLANGAN" if (mode == "localize" and self.map_locked) else mode.upper()
+        prefix = ""
+        border_col = (90, 210, 130) if has_map else (40, 185, 245)
+        if self._block_since is not None:
+            rem_hud = max(0, int(math.ceil(self.bypass_wait_s - (time.time() - self._block_since))))
+            prefix = f"KUT {rem_hud}s | "
+            border_col = (40, 185, 250)
+        elif self._bypass_active:
+            prefix = "AYLANMOQDA | "
+            border_col = (40, 215, 255)
+        hud = f"{prefix}{mode_lbl} | x={px:.2f} y={py:.2f} {math.degrees(th):.0f}deg | 50x50sm | q={self.last_match_q:.2f} | {ms:.0f}ms"
+        cv2.rectangle(img, (8, 8), (size - 8, 34), (10, 16, 24), -1)
+        cv2.rectangle(img, (8, 8), (size - 8, 34), border_col, 1)
+        (tw, _), _ = cv2.getTextSize(hud, cv2.FONT_HERSHEY_SIMPLEX, 0.40, 1)
+        cv2.putText(img, hud, (max(14, size - tw - 14), 26), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (215, 235, 250), 1, cv2.LINE_AA)
+
+        # Bottom-right compact legend
+        lx0 = size - 332
+        cv2.rectangle(img, (lx0, size - 28), (size - 8, size - 6), (10, 16, 24), -1)
+        cv2.circle(img, (lx0 + 12, size - 17), 4, (235, 240, 245), -1)
+        cv2.putText(img, "LD19 2D", (lx0 + 20, size - 13), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (220, 230, 240), 1)
+        cv2.circle(img, (lx0 + 90, size - 17), 4, (55, 165, 255), -1)
+        cv2.putText(img, "HP60C 3D", (lx0 + 98, size - 13), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (120, 195, 255), 1)
+        cv2.circle(img, (lx0 + 174, size - 17), 4, (80, 235, 115), -1)
+        cv2.putText(img, "Nuqta", (lx0 + 182, size - 13), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (140, 255, 175), 1)
+        cv2.circle(img, (lx0 + 234, size - 17), 4, (255, 225, 45), -1)
+        cv2.putText(img, "A* Yo'l", (lx0 + 242, size - 13), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (255, 235, 120), 1)
+
+        if not has_map and mode == "idle":
+            bw = 370
+            cx_, cy_ = size // 2, size // 2
+            cv2.rectangle(img, (cx_ - bw // 2, cy_ - 28), (cx_ + bw // 2, cy_ + 28), (18, 22, 28), -1)
+            cv2.rectangle(img, (cx_ - bw // 2, cy_ - 28), (cx_ + bw // 2, cy_ + 28), (40, 185, 245), 1)
+            t1 = "Xarita yaratish uchun 'Xarita Yaratish' bosing"
+            (w1, _), _ = cv2.getTextSize(t1, cv2.FONT_HERSHEY_SIMPLEX, 0.43, 1)
+            cv2.putText(img, t1, (cx_ - w1 // 2, cy_ + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.43, (220, 235, 250), 1, cv2.LINE_AA)
+
+        okj, enc = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 78])
+        data = enc.tobytes() if okj else None
+        with self.lock:
+            self._cache_seq = seq
+            self._cache_jpg = data
+        return data, seq
+
+    def jpeg_3d(self, size=600, yaw_deg=35.0):
+        """LD19 2D devorlar + HP60C 3D balandliklar asosida izometrik 3D xarita (JPEG)."""
+        self._last_view_t = time.time()
+        if cv2 is None:
+            return None, self._map_seq
+        yaw_i = int(round(float(yaw_deg)))
+        with self.lock:
+            if self._cache_3d_seq == (self._map_seq, yaw_i) and self._cache_3d_jpg is not None:
+                return self._cache_3d_jpg, self._map_seq
+            seq = self._map_seq
+            lo = self.log_odds_2d.copy()
+            o3 = self.obs_3d.copy()
+            h3 = self.height_3d.copy()
+            px, py, th = self.px, self.py, self.th
+            mode = self.mode
+            locked = self.map_locked
+            loc_ok = self.localized
+            path = list(self.active_path)
+            wps = [dict(w) for w in self.waypoints]
+            lrx = self._last_rx.copy()
+            lry = self._last_ry.copy()
+
+        img = np.full((size, size, 3), (18, 22, 28), dtype=np.uint8)
+        explored = (lo < -0.40) | (lo > 0.65) | (o3 > 1.0)
+        if not np.any(explored):
+            cv2.putText(img, "3D xarita uchun avval xarita yarating", (size // 2 - 150, size // 2), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (190, 215, 240), 1, cv2.LINE_AA)
+            okj, enc = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 78])
+            return (enc.tobytes() if okj else None), seq
+
+        rs, cs = np.nonzero(explored)
+        x_min, x_max = float((cs.min() - ORIGIN) * RES), float((cs.max() - ORIGIN) * RES)
+        y_min, y_max = float((ORIGIN - rs.max()) * RES), float((ORIGIN - rs.min()) * RES)
+        cx_w, cy_w = 0.5 * (x_min + x_max), 0.5 * (y_min + y_max)
+        span = max(3.5, x_max - x_min, y_max - y_min)
+        scale = (size * 0.64) / span
+        z_scale = 1.25
+
+        yr_rad = math.radians(float(yaw_deg))
+        cyaw, syaw = math.cos(yr_rad), math.sin(yr_rad)
+        sin_p = 0.54
+
+        def proj(wx, wy, wz=0.0):
+            dx, dy = wx - cx_w, wy - cy_w
+            xr = dx * cyaw - dy * syaw
+            yr = dx * syaw + dy * cyaw
+            sx = int(round(size * 0.5 + xr * scale))
+            sy = int(round(size * 0.58 - (yr * sin_p + wz * z_scale) * scale))
+            return sx, sy, yr
+
+        # Floor grid lines
+        gx0, gx1 = int(math.floor(x_min)), int(math.ceil(x_max))
+        gy0, gy1 = int(math.floor(y_min)), int(math.ceil(y_max))
+        for g in range(gx0, gx1 + 1):
+            p0 = proj(g, y_min, 0.0)[:2]
+            p1 = proj(g, y_max, 0.0)[:2]
+            cv2.line(img, p0, p1, (32, 42, 36), 1, cv2.LINE_AA)
+        for g in range(gy0, gy1 + 1):
+            p0 = proj(x_min, g, 0.0)[:2]
+            p1 = proj(x_max, g, 0.0)[:2]
+            cv2.line(img, p0, p1, (32, 42, 36), 1, cv2.LINE_AA)
+
+        # Downsampled 2x (0.10 m) voxel columns for fast crisp rendering
+        r0 = max(0, (int(rs.min()) // 2) * 2)
+        r1 = min(GRID_SIZE, int(rs.max()) + 2)
+        c0 = max(0, (int(cs.min()) // 2) * 2)
+        c1 = min(GRID_SIZE, int(cs.max()) + 2)
+        lo_d = lo[r0:r1:2, c0:c1:2]
+        o3_d = o3[r0:r1:2, c0:c1:2]
+        h3_d = h3[r0:r1:2, c0:c1:2]
+
+        cols = []
+        hw = RES * 1.0  # 0.05m half-width -> 0.10m column
+        gh, gw = lo_d.shape
+        for ir in range(gh):
+            for ic in range(gw):
+                is_wall = lo_d[ir, ic] > 0.75
+                is_3d = (o3_d[ir, ic] > 1.35) or (h3_d[ir, ic] > 0.12)
+                if not (is_wall or is_3d):
+                    continue
+                wx, wy = _cell_to_world(c0 + ic * 2, r0 + ir * 2)
+                if is_wall and is_3d:
+                    hz = max(0.85, float(h3_d[ir, ic]))
+                elif is_wall:
+                    hz = 0.85
+                else:
+                    hz = max(0.25, float(h3_d[ir, ic]))
+                depth_y = (wx - cx_w) * syaw + (wy - cy_w) * cyaw
+                cols.append((depth_y, wx, wy, hz, is_wall, is_3d))
+
+        # Painter's algorithm: far -> near
+        cols.sort(key=lambda t: t[0], reverse=True)
+        for _, wx, wy, hz, is_wall, is_3d in cols:
+            if is_wall and not is_3d:
+                top_c = (232, 238, 245)
+                s1_c = (172, 182, 194)
+                s2_c = (135, 146, 160)
+            elif hz < 0.40:
+                top_c = (85, 190, 255)
+                s1_c = (48, 138, 215)
+                s2_c = (32, 96, 160)
+            elif hz <= 0.90:
+                top_c = (240, 220, 75)
+                s1_c = (185, 165, 45)
+                s2_c = (130, 115, 30)
+            else:
+                top_c = (235, 165, 220)
+                s1_c = (175, 115, 165)
+                s2_c = (125, 78, 118)
+            b0 = proj(wx - hw, wy - hw, 0.0)[:2]
+            b1 = proj(wx + hw, wy - hw, 0.0)[:2]
+            b2 = proj(wx + hw, wy + hw, 0.0)[:2]
+            b3 = proj(wx - hw, wy + hw, 0.0)[:2]
+            t0 = proj(wx - hw, wy - hw, hz)[:2]
+            t1 = proj(wx + hw, wy - hw, hz)[:2]
+            t2 = proj(wx + hw, wy + hw, hz)[:2]
+            t3 = proj(wx - hw, wy + hw, hz)[:2]
+            cv2.fillPoly(img, [np.asarray([b0, b1, t1, t0], dtype=np.int32)], s1_c)
+            cv2.fillPoly(img, [np.asarray([b1, b2, t2, t1], dtype=np.int32)], s2_c)
+            cv2.fillPoly(img, [np.asarray([b3, b0, t0, t3], dtype=np.int32)], s2_c)
+            cv2.fillPoly(img, [np.asarray([t0, t1, t2, t3], dtype=np.int32)], top_c)
+
+        # Planned path at z=0.06
+        if len(path) >= 2:
+            ppts = np.asarray([proj(x, y, 0.06)[:2] for x, y in path], dtype=np.int32)
+            cv2.polylines(img, [ppts], False, (255, 225, 45), 3, cv2.LINE_AA)
+
+        # Live green LD19 points at z=0.42
+        ct, st = math.cos(th), math.sin(th)
+        if lrx.size > 0:
+            lwx = px + lrx * ct + lry * st
+            lwy = py - lrx * st + lry * ct
+            for i in range(0, lrx.size, max(1, lrx.size // 180)):
+                lx, ly, _ = proj(float(lwx[i]), float(lwy[i]), 0.42)
+                if 0 <= lx < size and 0 <= ly < size:
+                    cv2.circle(img, (lx, ly), 2, (85, 255, 125), -1)
+
+        # Waypoint 3D pins
+        for wp in wps:
+            pb = proj(wp["x"], wp["y"], 0.0)[:2]
+            pt = proj(wp["x"], wp["y"], 0.95)[:2]
+            cv2.line(img, pb, pt, (80, 235, 115), 2, cv2.LINE_AA)
+            cv2.circle(img, pt, 6, (80, 235, 115), -1, cv2.LINE_AA)
+            cv2.putText(img, wp.get("name", "WP"), (pt[0] + 8, pt[1] + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (165, 255, 190), 1, cv2.LINE_AA)
+
+        # 3D 50x50x45 cm robot prism
+        rhw, rhl, rhz = ROBOT_W / 2.0, ROBOT_L / 2.0, 0.45
+        rcorn = [(-rhw, -rhl), (rhw, -rhl), (rhw, rhl), (-rhw, rhl)]
+        rb = [proj(px + cx_ * ct + cy_ * st, py - cx_ * st + cy_ * ct, 0.0)[:2] for cx_, cy_ in rcorn]
+        rt = [proj(px + cx_ * ct + cy_ * st, py - cx_ * st + cy_ * ct, rhz)[:2] for cx_, cy_ in rcorn]
+        for i in range(4):
+            j = (i + 1) % 4
+            cv2.fillPoly(img, [np.asarray([rb[i], rb[j], rt[j], rt[i]], dtype=np.int32)], (180, 155, 45))
+        cv2.fillPoly(img, [np.asarray(rt, dtype=np.int32)], (235, 215, 95))
+        cv2.polylines(img, [np.asarray(rt, dtype=np.int32)], True, (255, 250, 210), 2, cv2.LINE_AA)
+        rp0 = proj(px, py, rhz + 0.04)[:2]
+        rp1 = proj(px + 0.55 * st, py + 0.55 * ct, rhz + 0.04)[:2]
+        cv2.arrowedLine(img, rp0, rp1, (255, 255, 255), 2, cv2.LINE_AA, tipLength=0.35)
+
+        mode_lbl = "SAQLANGAN" if (mode == "localize" and locked) else mode.upper()
+        loc_lbl = "TOPILDI" if loc_ok else "QIDIRMOQDA"
+        hud = f"3D | {mode_lbl} ({loc_lbl}) | x={px:.2f} y={py:.2f} {math.degrees(th):.0f}deg | q={self.last_match_q:.2f}"
+        cv2.rectangle(img, (8, 8), (size - 8, 34), (10, 16, 24), -1)
+        cv2.rectangle(img, (8, 8), (size - 8, 34), (90, 210, 130) if loc_ok else (40, 185, 245), 1)
+        (tw, _), _ = cv2.getTextSize(hud, cv2.FONT_HERSHEY_SIMPLEX, 0.39, 1)
+        cv2.putText(img, hud, (max(14, size - tw - 14), 26), cv2.FONT_HERSHEY_SIMPLEX, 0.39, (215, 235, 250), 1, cv2.LINE_AA)
+
+        lx0 = size - 340
+        cv2.rectangle(img, (lx0, size - 28), (size - 8, size - 6), (10, 16, 24), -1)
+        cv2.putText(img, "Devor", (lx0 + 10, size - 13), cv2.FONT_HERSHEY_SIMPLEX, 0.34, (230, 235, 245), 1)
+        cv2.putText(img, "<0.4m", (lx0 + 62, size - 13), cv2.FONT_HERSHEY_SIMPLEX, 0.34, (85, 190, 255), 1)
+        cv2.putText(img, "0.4-0.9m", (lx0 + 116, size - 13), cv2.FONT_HERSHEY_SIMPLEX, 0.34, (240, 220, 75), 1)
+        cv2.putText(img, ">0.9m", (lx0 + 190, size - 13), cv2.FONT_HERSHEY_SIMPLEX, 0.34, (235, 165, 220), 1)
+        cv2.putText(img, "LD19", (lx0 + 252, size - 13), cv2.FONT_HERSHEY_SIMPLEX, 0.34, (85, 255, 125), 1)
+
+        okj, enc = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 78])
+        data = enc.tobytes() if okj else None
+        with self.lock:
+            self._cache_3d_seq = (seq, yaw_i)
+            self._cache_3d_jpg = data
+        return data, seq

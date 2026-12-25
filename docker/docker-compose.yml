@@ -1,0 +1,50 @@
+services:
+  ld19_slam:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: rpi4-ld19-slam:humble
+    container_name: ld19_slam
+    network_mode: host
+    privileged: true
+    restart: unless-stopped
+    environment:
+      - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}
+      - RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+      - CYCLONEDDS_URI=file:///etc/cyclonedds.xml
+      - LD19_PORT=${LD19_PORT:-/dev/ttyUSB0}
+      - ARDUINO_PORT=${ARDUINO_PORT:-/dev/ttyACM0}
+      - ENABLE_FOXGLOVE=${ENABLE_FOXGLOVE:-true}
+      - FOXGLOVE_PORT=${FOXGLOVE_PORT:-8765}
+    volumes:
+      - ../maps:/maps
+      - ./cyclonedds.xml:/etc/cyclonedds.xml:ro
+      - ../ros2_ws/src/ld19_slam_bringup:/ros2_ws/src/ld19_slam_bringup:ro
+      - /dev:/dev
+    command: >
+      ros2 launch ld19_slam_bringup amr_uno_bringup.launch.py
+      port_name:=${LD19_PORT:-/dev/ttyUSB0}
+      arduino_port:=${ARDUINO_PORT:-/dev/ttyACM0}
+      enable_foxglove:=${ENABLE_FOXGLOVE:-true}
+      foxglove_port:=${FOXGLOVE_PORT:-8765}
+
+  web_portal:
+    image: rpi4-ld19-slam:humble
+    container_name: amr_web_portal
+    depends_on:
+      - ld19_slam
+    network_mode: host
+    privileged: true
+    restart: unless-stopped
+    environment:
+      - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}
+      - RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+      - CYCLONEDDS_URI=file:///etc/cyclonedds.xml
+      - WEB_PORT=${WEB_PORT:-80}
+    volumes:
+      - ../maps:/maps
+      - ./cyclonedds.xml:/etc/cyclonedds.xml:ro
+      - ../ros2_ws/src/ld19_slam_bringup:/ros2_ws/src/ld19_slam_bringup:ro
+      - ../amr_sim/index.html:/amr_sim/index.html:ro
+      - /dev:/dev
+    command: ros2 run ld19_slam_bringup amr_web_portal

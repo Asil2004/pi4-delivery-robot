@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AMR Robot — Jonli Boshqaruv Portal</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --card: #141c2b;
+      --panel: #0f1623;
+      --border: #253146;
+      --text: #eef2f7;
+      --muted: #93a1b5;
+      --primary: #3b82f6;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      font-size: 14px;
+    }
+    .wrap { max-width: 1320px; margin: 0 auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
+    header {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 10px;
+      align-items: center; justify-content: space-between;
+    }
+    h1 { margin: 0; font-size: 16px; }
+    .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+    .nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .pill {
+      font-size: 12px; padding: 4px 10px; border-radius: 999px;
+      border: 1px solid var(--border); background: var(--panel); color: var(--muted);
+      font-family: ui-monospace, Menlo, Consolas, monospace;
+    }
+    .pill.ok { color: var(--ok); border-color: rgba(34,197,94,0.45); }
+    .pill.err { color: var(--err); border-color: rgba(239,68,68,0.45); }
+    a.btn, button.btn {
+      font-size: 12px; font-weight: 600; padding: 6px 12px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--panel); color: var(--text);
+      text-decoration: none; cursor: pointer;
+    }
+    a.btn.active, button.btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+    @media (min-width: 980px) { .grid { grid-template-columns: 7fr 5fr; } }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .title { font-size: 13px; font-weight: 600; }
+    canvas {
+      width: 100%; height: auto; display: block; border-radius: 8px;
+      border: 1px solid var(--border); background: #101622;
+    }
+    img.cam {
+      width: 100%; height: auto; display: block; border-radius: 8px;
+      border: 1px solid var(--border); background: #101622;
+    }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    input[type="text"] {
+      flex: 1; min-width: 140px; padding: 6px 10px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--panel); color: var(--text); font-size: 12px;
+    }
+    .dpad {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; max-width: 260px; margin: 4px auto 0;
+    }
+    .dpad button {
+      padding: 12px 8px; font-size: 13px; font-weight: 600; border-radius: 10px;
+      border: 1px solid var(--border); background: var(--panel); color: var(--text);
+      cursor: pointer; user-select: none; touch-action: manipulation;
+    }
+    .dpad button:active { background: var(--primary); border-color: var(--primary); }
+    .dpad button.stop { background: rgba(239,68,68,0.18); border-color: rgba(239,68,68,0.5); color: #fecaca; }
+    .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .stat { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px; }
+    .stat .k { color: var(--muted); font-size: 11px; }
+    .stat .v { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; margin-top: 2px; }
+    .msg { font-size: 12px; color: var(--muted); min-height: 16px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>Raspberry Pi 4 — Jonli AMR &amp; SLAM Boshqaruv Portali</h1>
+        <div class="sub">LDRobot LD19 (360° LiDAR) · Angstrong Nuwa-HP60C (3D RGB-D) · Arduino Uno + L293D · ROS 2 Humble</div>
+      </div>
+      <div class="nav">
+        <span id="wsBadge" class="pill err">WS: Uzilgan</span>
+        <span id="tempBadge" class="pill">CPU: --°C</span>
+        <span id="ramBadge" class="pill">RAM: --%</span>
+        <a href="/" class="btn active">Jonli Robot</a>
+        <a href="/sim" class="btn">Simulyator (/sim)</a>
+      </div>
+    </header>
+
+    <div class="grid">
+      <!-- Left: Live SLAM Map & LaserScan -->
+      <section class="card">
+        <div class="card-head">
+          <span class="title">Jonli 2D SLAM Xarita (/map) va LD19 (/scan)</span>
+          <div class="row">
+            <span id="scanHz" class="pill">LD19: 0 Hz</span>
+            <span id="mapCells" class="pill">Xarita: 0 bo‘sh / 0 devor</span>
+            <span id="nearestMm" class="pill">Eng yaqin: -- mm</span>
+            <button id="btnZoomIn" class="btn">+</button>
+            <button id="btnZoomOut" class="btn">−</button>
+            <button id="btnZoomReset" class="btn">Markaz</button>
+          </div>
+        </div>
+        <canvas id="mapCanvas" width="760" height="520"></canvas>
+        <div class="row">
+          <input id="mapName" type="text" placeholder="Xarita nomi (masalan: xona1)" />
+          <button id="btnSaveMap" class="btn primary">Xaritani saqlash</button>
+        </div>
+        <div id="saveMsg" class="msg"></div>
+      </section>
+
+      <!-- Right: HP60C Stream + Teleop + USB Status -->
+      <div style="display:flex; flex-direction:column; gap:12px;">
+        <section class="card">
+          <div class="card-head">
+            <span class="title">HP60C 3D RGB-D Kamera (Jonli Oqim)</span>
+            <span id="camStatus" class="pill">Kutilmoqda...</span>
+          </div>
+          <img class="cam" src="/stream/hp60c.mjpg" alt="HP60C RGB + Depth" />
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <span class="title">Masofaviy Boshqaruv (/cmd_vel — WASD yoki tugmalar)</span>
+            <span id="velBadge" class="pill">0.00 / 0.00</span>
+          </div>
+          <div class="dpad">
+            <div></div>
+            <button data-vx="0.45" data-vy="0" data-wz="0">↑ Oldinga (W)</button>
+            <div></div>
+            <button data-vx="0" data-vy="0" data-wz="1.3">↺ Chap (A)</button>
+            <button class="stop" data-vx="0" data-vy="0" data-wz="0">■ STOP</button>
+            <button data-vx="0" data-vy="0" data-wz="-1.3">↻ O‘ng (D)</button>
+            <button data-vx="0" data-vy="0.35" data-wz="0">← Surish (Q)</button>
+            <button data-vx="-0.38" data-vy="0" data-wz="0">↓ Orqa (S)</button>
+            <button data-vx="0" data-vy="-0.35" data-wz="0">→ Surish (E)</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="title">Tizim va USB Sensorlar Holati</div>
+          <div class="stats">
+            <div class="stat"><div class="k">Pozitsiya (X, Y, θ)</div><div id="poseVal" class="v">0.00, 0.00, 0°</div></div>
+            <div class="stat"><div class="k">Odometriya (/odom)</div><div id="odomVal" class="v">0.0 Hz</div></div>
+            <div class="stat"><div class="k">LD19 LiDAR USB</div><div id="usbLd19" class="v">--</div></div>
+            <div class="stat"><div class="k">Arduino Uno USB</div><div id="usbUno" class="v">--</div></div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const canvas = document.getElementById('mapCanvas');
+      const ctx = canvas.getContext('2d');
+      let zoom = 45; // px per meter
+      let mapImg = null;
+      let mapMeta = null;
+      let pose = [0, 0, 0];
+      let scanXY = [];
+      let ws = null;
+      let activeCmd = null;
+      let sendTimer = null;
+
+      function draw() {
+        const W = canvas.width, H = canvas.height;
+        ctx.fillStyle = '#0f1522';
+        ctx.fillRect(0, 0, W, H);
+
+        // Background 1m grid
+        ctx.strokeStyle = 'rgba(148,163,184,0.10)';
+        ctx.lineWidth = 1;
+        const ox = W / 2 - pose[0] * zoom;
+        const oy = H / 2 + pose[1] * zoom;
+        const step = zoom;
+        if (step >= 12) {
+          for (let x = ((ox % step) + step) % step; x < W; x += step) {
+            ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+          }
+          for (let y = ((oy % step) + step) % step; y < H; y += step) {
+            ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+          }
+        }
+
+        // Occupancy grid map
+        if (mapImg && mapMeta) {
+          const mw = mapMeta.width * mapMeta.resolution * zoom;
+          const mh = mapMeta.height * mapMeta.resolution * zoom;
+          const sx = ox + mapMeta.origin_x * zoom;
+          const sy = oy - (mapMeta.origin_y + mapMeta.height * mapMeta.resolution) * zoom;
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(mapImg, sx, sy, mw, mh);
+        }
+
+        // Live LD19 LaserScan in robot frame rotated by pose yaw
+        const cosY = Math.cos(pose[2]), sinY = Math.sin(pose[2]);
+        ctx.fillStyle = '#ef4444';
+        for (let i = 0; i < scanXY.length; i++) {
+          const lx = scanXY[i][0], ly = scanXY[i][1];
+          const wx = pose[0] + lx * cosY - ly * sinY;
+          const wy = pose[1] + lx * sinY + ly * cosY;
+          const px = ox + wx * zoom;
+          const py = oy - wy * zoom;
+          ctx.fillRect(px - 2, py - 2, 4, 4);
+        }
+
+        // Robot pose marker
+        const rx = ox + pose[0] * zoom;
+        const ry = oy - pose[1] * zoom;
+        ctx.save();
+        ctx.translate(rx, ry);
+        ctx.rotate(-pose[2]);
+        ctx.fillStyle = '#3b82f6';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 10, 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.moveTo(12, 0); ctx.lineTo(-4, -5); ctx.lineTo(-4, 5);
+        ctx.closePath(); ctx.fill();
+        ctx.restore();
+      }
+
+      function sendVel(vx, vy, wz) {
+        document.getElementById('velBadge').textContent = `${vx.toFixed(2)} / ${wz.toFixed(2)}`;
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          if (vx === 0 && vy === 0 && wz === 0) ws.send(JSON.stringify({ cmd: 'stop' }));
+          else ws.send(JSON.stringify({ cmd: 'vel', vx, vy, wz }));
+        }
+      }
+
+      function startHold(vx, vy, wz) {
+        activeCmd = [vx, vy, wz];
+        sendVel(vx, vy, wz);
+        if (sendTimer) clearInterval(sendTimer);
+        sendTimer = setInterval(() => {
+          if (activeCmd) sendVel(activeCmd[0], activeCmd[1], activeCmd[2]);
+        }, 120);
+      }
+
+      function stopHold() {
+        activeCmd = null;
+        if (sendTimer) { clearInterval(sendTimer); sendTimer = null; }
+        sendVel(0, 0, 0);
+      }
+
+      document.querySelectorAll('.dpad button').forEach((btn) => {
+        const vx = parseFloat(btn.dataset.vx);
+        const vy = parseFloat(btn.dataset.vy);
+        const wz = parseFloat(btn.dataset.wz);
+        if (btn.classList.contains('stop')) {
+          btn.addEventListener('click', stopHold);
+          return;
+        }
+        btn.addEventListener('mousedown', () => startHold(vx, vy, wz));
+        btn.addEventListener('mouseup', stopHold);
+        btn.addEventListener('mouseleave', () => { if (activeCmd) stopHold(); });
+        btn.addEventListener('touchstart', (e) => { e.preventDefault(); startHold(vx, vy, wz); });
+        btn.addEventListener('touchend', stopHold);
+      });
+
+      const keyMap = {
+        w: [0.45, 0, 0], ArrowUp: [0.45, 0, 0],
+        s: [-0.38, 0, 0], ArrowDown: [-0.38, 0, 0],
+        a: [0, 0, 1.3], ArrowLeft: [0, 0, 1.3],
+        d: [0, 0, -1.3], ArrowRight: [0, 0, -1.3],
+        q: [0, 0.35, 0], e: [0, -0.35, 0],
+      };
+      window.addEventListener('keydown', (e) => {
+        if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
+        const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+        if (k === ' ') { stopHold(); return; }
+        if (keyMap[k] && !e.repeat) startHold(...keyMap[k]);
+      });
+      window.addEventListener('keyup', (e) => {
+        const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+        if (keyMap[k]) stopHold();
+      });
+
+      document.getElementById('btnZoomIn').addEventListener('click', () => { zoom = Math.min(180, zoom * 1.25); draw(); });
+      document.getElementById('btnZoomOut').addEventListener('click', () => { zoom = Math.max(12, zoom / 1.25); draw(); });
+      document.getElementById('btnZoomReset').addEventListener('click', () => { zoom = 45; draw(); });
+
+      document.getElementById('btnSaveMap').addEventListener('click', async () => {
+        const msg = document.getElementById('saveMsg');
+        const name = document.getElementById('mapName').value.trim();
+        msg.textContent = 'Xarita saqlanmoqda...';
+        try {
+          const res = await fetch('/api/save_map', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name }),
+          });
+          const data = await res.json();
+          if (data.ok) {
+            msg.innerHTML = `Saqlandi: <a style="color:#38bdf8" href="/maps/${data.files[0]}">${data.files[0]}</a> · <a style="color:#38bdf8" href="/maps/${data.files[1]}">${data.files[1]}</a>`;
+          } else {
+            msg.textContent = 'Xato: ' + (data.error || 'noma’lum');
+          }
+        } catch (err) {
+          msg.textContent = 'So‘rov xatosi: ' + err;
+        }
+      });
+
+      function connectWS() {
+        const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        ws = new WebSocket(`${proto}//${location.host}/ws`);
+        const badge = document.getElementById('wsBadge');
+        ws.onopen = () => { badge.textContent = 'WS: Ulangan'; badge.className = 'pill ok'; };
+        ws.onclose = () => {
+          badge.textContent = 'WS: Qayta ulanmoqda...';
+          badge.className = 'pill err';
+          setTimeout(connectWS, 1500);
+        };
+        ws.onmessage = (ev) => {
+          const d = JSON.parse(ev.data);
+          pose = d.pose || [0, 0, 0];
+          scanXY = d.scan_xy || [];
+          mapMeta = d.map_meta || mapMeta;
+          if (d.map_png_b64) {
+            const img = new Image();
+            img.onload = () => { mapImg = img; draw(); };
+            img.src = 'data:image/png;base64,' + d.map_png_b64;
+          }
+          document.getElementById('scanHz').textContent = `LD19: ${d.scan_hz} Hz`;
+          document.getElementById('mapCells').textContent = `Xarita: ${d.map_free_cells || 0} bo‘sh / ${d.map_occ_cells || 0} devor`;
+          document.getElementById('nearestMm').textContent = d.nearest_mm > 0 ? `Eng yaqin: ${d.nearest_mm} mm` : 'Eng yaqin: --';
+          document.getElementById('poseVal').textContent = `${pose[0].toFixed(2)}, ${pose[1].toFixed(2)}, ${Math.round(pose[2] * 180 / Math.PI)}°`;
+          document.getElementById('odomVal').textContent = `${d.odom_hz} Hz`;
+          if (d.hp60c) {
+            document.getElementById('camStatus').textContent = d.hp60c.active
+              ? `${d.hp60c.fps} FPS · ${d.hp60c.center_mm} mm`
+              : 'Kamera kutilmoqda';
+          }
+          if (d.system) {
+            document.getElementById('tempBadge').textContent = `CPU: ${d.system.cpu_temp_c}°C`;
+            document.getElementById('ramBadge').textContent = `RAM: ${d.system.ram_pct}%`;
+            const ld = d.system.usb_devices.ld19 || [];
+            const uno = d.system.usb_devices.arduino || [];
+            document.getElementById('usbLd19').textContent = ld.length ? ld[0] : 'Ulanmagan';
+            document.getElementById('usbUno').textContent = uno.length ? uno[0] : 'Ulanmagan';
+          }
+          draw();
+        };
+      }
+
+      draw();
+      connectWS();
+    })();
+  </script>
+</body>
+</html>

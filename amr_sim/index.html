@@ -1,0 +1,1670 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ROS 2 AMR &amp; SLAM Tizim Simulyatori</title>
+  <style>
+    :root {
+      --background: #0b0f17;
+      --content: #111827;
+      --card: #161e2e;
+      --border: #273244;
+      --card-border: #1f2937;
+      --foreground: #f1f5f9;
+      --muted-foreground: #94a3b8;
+      --code-foreground: #cbd5e1;
+      --primary: #3b82f6;
+      --primary-foreground: #ffffff;
+      --link: #38bdf8;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --error: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--background);
+      color: var(--foreground);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      font-size: 14px;
+    }
+    .hidden { display: none !important; }
+    .bg-\[var\(--background\)\] { background-color: var(--background); }
+    .bg-\[var\(--card\)\] { background-color: var(--card); }
+    .bg-\[var\(--content\)\] { background-color: var(--content); }
+    .bg-\[var\(--primary\)\] { background-color: var(--primary); }
+    .text-\[var\(--foreground\)\] { color: var(--foreground); }
+    .text-\[var\(--muted-foreground\)\] { color: var(--muted-foreground); }
+    .text-\[var\(--code-foreground\)\] { color: var(--code-foreground); }
+    .text-\[var\(--primary\)\] { color: var(--primary); }
+    .text-\[var\(--primary-foreground\)\] { color: var(--primary-foreground); }
+    .text-\[var\(--success\)\] { color: var(--success); }
+    .text-\[var\(--warning\)\] { color: var(--warning); }
+    .text-\[var\(--error\)\] { color: var(--error); }
+    .text-\[var\(--link\)\] { color: var(--link); }
+    .border { border: 1px solid var(--border); }
+    .border-\[var\(--border\)\] { border-color: var(--border); }
+    .border-\[var\(--card-border\)\] { border-color: var(--card-border); }
+    .border-\[var\(--primary\)\] { border-color: var(--primary); }
+    .rounded-xl { border-radius: 12px; }
+    .rounded-lg { border-radius: 8px; }
+    .rounded-full { border-radius: 9999px; }
+    .rounded-sm { border-radius: 3px; }
+    .rounded { border-radius: 5px; }
+    .p-3 { padding: 12px; }
+    .p-4 { padding: 16px; }
+    .p-2 { padding: 8px; }
+    .p-2\.5 { padding: 10px; }
+    .px-3 { padding-left: 12px; padding-right: 12px; }
+    .px-2\.5 { padding-left: 10px; padding-right: 10px; }
+    .py-1 { padding-top: 4px; padding-bottom: 4px; }
+    .py-1\.5 { padding-top: 6px; padding-bottom: 6px; }
+    .py-0\.5 { padding-top: 2px; padding-bottom: 2px; }
+    .py-4 { padding-top: 16px; padding-bottom: 16px; }
+    .pt-2 { padding-top: 8px; }
+    .border-t { border-top: 1px solid var(--card-border); }
+    .mx-auto { margin-left: auto; margin-right: auto; }
+    .max-w-\[1380px\] { max-width: 1380px; }
+    .space-y-4 > * + * { margin-top: 16px; }
+    .space-y-3 > * + * { margin-top: 12px; }
+    .space-y-2\.5 > * + * { margin-top: 10px; }
+    .space-y-2 > * + * { margin-top: 8px; }
+    .space-y-1\.5 > * + * { margin-top: 6px; }
+    .space-y-1 > * + * { margin-top: 4px; }
+    .flex { display: flex; }
+    .flex-col { flex-direction: column; }
+    .flex-wrap { flex-wrap: wrap; }
+    .items-center { align-items: center; }
+    .justify-between { justify-content: space-between; }
+    .gap-1 { gap: 4px; }
+    .gap-1\.5 { gap: 6px; }
+    .gap-2 { gap: 8px; }
+    .gap-3 { gap: 12px; }
+    .grid { display: grid; }
+    .grid-cols-1 { grid-template-columns: repeat(1, minmax(0, 1fr)); }
+    .grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .w-full { width: 100%; }
+    .h-auto { height: auto; }
+    .h-3 { height: 12px; }
+    .block { display: block; }
+    .inline-block { display: inline-block; }
+    .w-3 { width: 12px; }
+    .text-xs { font-size: 12px; line-height: 16px; }
+    .text-sm { font-size: 14px; line-height: 20px; }
+    .text-base { font-size: 16px; line-height: 24px; }
+    .font-medium { font-weight: 500; }
+    .font-semibold { font-weight: 600; }
+    .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .cursor-pointer { cursor: pointer; }
+    .cursor-crosshair { cursor: crosshair; }
+    .overflow-hidden { overflow: hidden; }
+    .overflow-x-auto { overflow-x: auto; }
+    .whitespace-nowrap { white-space: nowrap; }
+    button { cursor: pointer; font-family: inherit; }
+    @media (min-width: 640px) {
+      .sm\:flex-row { flex-direction: row; }
+      .sm\:items-center { align-items: center; }
+      .sm\:justify-between { justify-content: space-between; }
+      .sm\:grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .sm\:p-4 { padding: 16px; }
+      .sm\:px-5 { padding-left: 20px; padding-right: 20px; }
+      .sm\:text-lg { font-size: 18px; }
+    }
+    @media (min-width: 1024px) {
+      .lg\:grid-cols-12 { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+      .lg\:col-span-8 { grid-column: span 8 / span 8; }
+      .lg\:col-span-7 { grid-column: span 7 / span 7; }
+      .lg\:col-span-6 { grid-column: span 6 / span 6; }
+      .lg\:col-span-5 { grid-column: span 5 / span 5; }
+      .lg\:col-span-4 { grid-column: span 4 / span 4; }
+    }
+  </style>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div class="max-w-[1380px] mx-auto px-3 sm:px-5 py-4 space-y-4 min-w-0">
+
+    <!-- Header -->
+    <header class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 sm:p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div class="min-w-0">
+        <div class="flex flex-wrap items-center gap-2">
+          <h1 class="text-base sm:text-lg font-semibold tracking-tight text-[var(--foreground)]">
+            ROS 2 AMR &amp; SLAM Tizim Simulyatori
+          </h1>
+          <span id="headerStatusBadge" class="text-xs font-medium px-2.5 py-0.5 rounded-full border border-[var(--border)] bg-[var(--content)] text-[var(--primary)]">
+            AMR · NAVIGATSIYA
+          </span>
+        </div>
+        <p class="text-xs text-[var(--muted-foreground)] mt-1">
+          Raspberry Pi 4 (8GB) · LDRobot LD19 (360° LiDAR) · Angstrong Nuwa-HP60C (73.8° 3D RGB-D) · slam_toolbox · Nav2
+        </p>
+      </div>
+      <div class="flex items-center gap-2 overflow-x-auto whitespace-nowrap pb-1 sm:pb-0">
+        <button data-tab="sim" class="tab-btn text-xs font-medium px-3 py-1.5 rounded-lg border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] transition">
+          Jonli Simulyator (AGV / AMR)
+        </button>
+        <button data-tab="ros" class="tab-btn text-xs font-medium px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] transition">
+          ROS 2 Arxitektura &amp; TF
+        </button>
+        <button data-tab="hw" class="tab-btn text-xs font-medium px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] transition">
+          Apparat &amp; RPi 4 Yuklama
+        </button>
+      </div>
+    </header>
+
+    <!-- TAB 1: JONLI SIMULYATOR -->
+    <section id="tab-sim" class="space-y-3 min-w-0">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-xs font-medium text-[var(--muted-foreground)] mr-1">Rejim:</span>
+            <button data-mode="AMR" class="mode-btn text-xs font-medium px-2.5 py-1 rounded-lg border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]">
+              AMR (SLAM + Nav2)
+            </button>
+            <button data-mode="AGV" class="mode-btn text-xs font-medium px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)]">
+              AGV (Chiziqli yo‘l)
+            </button>
+            <button data-mode="TELEOP" class="mode-btn text-xs font-medium px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)]">
+              Qo‘lda (WASD Teleop)
+            </button>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button id="btnPause" class="text-xs font-medium px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] hover:border-[var(--primary)]">
+              Pauza
+            </button>
+            <button id="btnPerson" class="text-xs font-medium px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] hover:border-[var(--primary)]">
+              Odam harakati: YOQILGAN
+            </button>
+            <button id="btnClearMap" class="text-xs font-medium px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] hover:border-[var(--warning)]">
+              SLAM xaritani tozalash
+            </button>
+            <button id="btnResetWorld" class="text-xs font-medium px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] hover:border-[var(--primary)]">
+              Qayta boshlash
+            </button>
+            <button id="btnExportMap" class="text-xs font-medium px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--content)] text-[var(--link)] hover:border-[var(--link)]">
+              Xaritani yuklab olish (.png)
+            </button>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--card-border)]">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-xs font-medium text-[var(--muted-foreground)] mr-1">Xaritaga bosish:</span>
+            <button data-tool="goal" class="tool-btn text-xs font-medium px-2.5 py-1 rounded-lg border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]">
+              Maqsad (2D Goal)
+            </button>
+            <button data-tool="high" class="tool-btn text-xs font-medium px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)]">
+              Baland quti (LD19+HP60C)
+            </button>
+            <button data-tool="low" class="tool-btn text-xs font-medium px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)]">
+              Past 3D to‘siq (faqat HP60C)
+            </button>
+            <button data-tool="erase" class="tool-btn text-xs font-medium px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)]">
+              To‘siqni o‘chirish
+            </button>
+            <label class="text-xs text-[var(--muted-foreground)] flex items-center gap-1.5 ml-2 cursor-pointer">
+              <input id="chkMultiGoal" type="checkbox" class="accent-[var(--primary)]" />
+              Ko‘p nuqtali marshrut (Publish Point)
+            </label>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-3 text-xs text-[var(--muted-foreground)]">
+            <label class="flex items-center gap-1 cursor-pointer"><input id="lyrWorld" type="checkbox" checked class="accent-[var(--primary)]" /> Real muhit</label>
+            <label class="flex items-center gap-1 cursor-pointer"><input id="lyrSlam" type="checkbox" checked class="accent-[var(--primary)]" /> SLAM (/map)</label>
+            <label class="flex items-center gap-1 cursor-pointer"><input id="lyrCostmap" type="checkbox" checked class="accent-[var(--primary)]" /> Costmap</label>
+            <label class="flex items-center gap-1 cursor-pointer"><input id="lyrLd19" type="checkbox" checked class="accent-[var(--primary)]" /> LD19 (360°)</label>
+            <label class="flex items-center gap-1 cursor-pointer"><input id="lyrHp60c" type="checkbox" checked class="accent-[var(--primary)]" /> HP60C (73.8°)</label>
+            <label class="flex items-center gap-1 cursor-pointer"><input id="lyrPath" type="checkbox" checked class="accent-[var(--primary)]" /> Nav2 yo‘li</label>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 min-w-0">
+        <div class="lg:col-span-8 bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 space-y-2 min-w-0">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span class="font-medium text-[var(--foreground)]">
+              2D Ombor Muhiti &amp; Jonli SLAM / Nav2 (10.0m × 7.0m · 10 cm/katak)
+            </span>
+            <span id="arenaHint" class="text-[var(--muted-foreground)]">
+              Maqsad belgilash uchun xarita ustiga bosing
+            </span>
+          </div>
+          <div class="w-full overflow-hidden rounded-lg border border-[var(--card-border)] bg-[var(--content)]">
+            <canvas id="arenaCanvas" width="900" height="630" class="w-full h-auto block cursor-crosshair"></canvas>
+          </div>
+
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pt-1 text-xs">
+            <div class="flex flex-wrap items-center gap-3 text-[var(--muted-foreground)]">
+              <span class="flex items-center gap-1.5"><span class="inline-block w-3 h-3 rounded-sm" style="background:#ef4444"></span> LD19 Lazer</span>
+              <span class="flex items-center gap-1.5"><span class="inline-block w-3 h-3 rounded-sm" style="background:#06b6d4"></span> HP60C 3D RGB-D</span>
+              <span class="flex items-center gap-1.5"><span class="inline-block w-3 h-3 rounded-sm" style="background:#f59e0b"></span> Past 3D to‘siq</span>
+              <span class="flex items-center gap-1.5"><span class="inline-block w-3 h-3 rounded-sm" style="background:#3b82f6"></span> Nav2 A* yo‘li</span>
+            </div>
+            <div class="flex items-center gap-1 self-start sm:self-auto">
+              <span class="text-[var(--muted-foreground)] mr-1">Teleop:</span>
+              <button data-key="w" class="teleop-btn px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] font-mono">W ↑</button>
+              <button data-key="a" class="teleop-btn px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] font-mono">A ←</button>
+              <button data-key="s" class="teleop-btn px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] font-mono">S ↓</button>
+              <button data-key="d" class="teleop-btn px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] font-mono">D →</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="lg:col-span-4 space-y-3 min-w-0">
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 space-y-2">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-medium text-[var(--foreground)]">Jonli Sensor Radari (/scan + HP60C)</span>
+              <span id="radarNearestText" class="font-mono text-[var(--warning)]">-- mm</span>
+            </div>
+            <canvas id="radarCanvas" width="360" height="270" class="w-full h-auto block rounded-lg border border-[var(--card-border)]"></canvas>
+          </div>
+
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 space-y-2">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-medium text-[var(--foreground)]">HP60C 3D Depth Tasvir (73.8° FOV)</span>
+              <span id="hp60cCenterText" class="font-mono text-[var(--primary)]">Markaz: -- mm</span>
+            </div>
+            <canvas id="depthCanvas" width="360" height="110" class="w-full h-auto block rounded-lg border border-[var(--card-border)]"></canvas>
+            <p class="text-xs text-[var(--muted-foreground)]">
+              2D LiDAR ko‘rmaydigan past 3D to‘siqlarni ham HP60C aniqlab Nav2 Local Costmap ga yuboradi.
+            </p>
+          </div>
+
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-medium text-[var(--foreground)]">Jonli Telemetriya</span>
+              <span id="rosClockText" class="text-xs font-mono text-[var(--muted-foreground)]">ROS: 0.0 s</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2 text-xs">
+              <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-2">
+                <div class="text-[var(--muted-foreground)]">Holat</div>
+                <div id="telState" class="font-semibold text-[var(--success)] mt-0.5">NAVIGATSIYA</div>
+              </div>
+              <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-2">
+                <div class="text-[var(--muted-foreground)]">Pozitsiya (X, Y, θ)</div>
+                <div id="telPose" class="font-mono text-[var(--foreground)] mt-0.5">1.50, 3.50, 0°</div>
+              </div>
+              <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-2">
+                <div class="text-[var(--muted-foreground)]">/cmd_vel (v / ω)</div>
+                <div id="telVel" class="font-mono text-[var(--foreground)] mt-0.5">0.00 m/s · 0.00 r/s</div>
+              </div>
+              <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-2">
+                <div class="text-[var(--muted-foreground)]">Xarita / Rejalash</div>
+                <div id="telMap" class="font-mono text-[var(--foreground)] mt-0.5">0% · 0 marta</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: ROS 2 ARXITEKTURA & TF -->
+    <section id="tab-ros" class="hidden space-y-3 min-w-0">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 min-w-0">
+        <div class="lg:col-span-7 bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 sm:p-4 space-y-3 min-w-0">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold text-[var(--foreground)]">ROS 2 Humble Tugunlar Grafigi (Node ustiga bosing)</h2>
+            <span class="text-xs font-mono text-[var(--muted-foreground)]">ROS_DOMAIN_ID=0 · CycloneDDS</span>
+          </div>
+
+          <div class="overflow-x-auto">
+            <svg id="rosGraphSvg" viewBox="0 0 740 380" class="w-full min-w-[600px] h-auto select-none">
+              <rect x="10" y="10" width="510" height="360" rx="12" fill="none" stroke="var(--border)" stroke-dasharray="6 4" stroke-width="1.5" />
+              <text x="24" y="32" fill="var(--muted-foreground)" font-size="12" font-weight="600">RASPBERRY PI 4 (8GB) · Docker Ubuntu 22.04 + ROS 2 Humble</text>
+              <rect x="540" y="10" width="190" height="360" rx="12" fill="none" stroke="var(--border)" stroke-dasharray="6 4" stroke-width="1.5" />
+              <text x="554" y="32" fill="var(--muted-foreground)" font-size="12" font-weight="600">WINDOWS PC (Viz)</text>
+
+              <g stroke="var(--muted-foreground)" stroke-width="1.5" fill="none" opacity="0.7">
+                <path d="M165 85 L210 85" />
+                <path d="M165 85 C190 85, 185 170, 210 170" />
+                <path d="M165 175 L210 175" />
+                <path d="M165 265 L210 265" />
+                <path d="M350 85 L385 125" />
+                <path d="M350 170 L385 145" />
+                <path d="M350 175 L385 255" />
+                <path d="M350 265 L385 265" />
+                <path d="M510 135 L555 135" />
+                <path d="M510 265 L555 210" />
+              </g>
+
+              <g class="ros-node cursor-pointer" data-node="ld19">
+                <rect x="25" y="58" width="140" height="52" rx="8" fill="var(--content)" stroke="var(--primary)" stroke-width="1.8" />
+                <text x="95" y="80" text-anchor="middle" fill="var(--foreground)" font-size="12" font-weight="600">ldlidar_stl_ros2</text>
+                <text x="95" y="98" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">/scan (10 Hz)</text>
+              </g>
+
+              <g class="ros-node cursor-pointer" data-node="hp60c">
+                <rect x="25" y="148" width="140" height="52" rx="8" fill="var(--content)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="95" y="170" text-anchor="middle" fill="var(--foreground)" font-size="12" font-weight="600">hp60c_driver</text>
+                <text x="95" y="188" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">/depth + /rgb</text>
+              </g>
+
+              <g class="ros-node cursor-pointer" data-node="odom">
+                <rect x="25" y="238" width="140" height="52" rx="8" fill="var(--content)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="95" y="260" text-anchor="middle" fill="var(--foreground)" font-size="12" font-weight="600">icp_odometry</text>
+                <text x="95" y="278" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">/odom + TF</text>
+              </g>
+
+              <g class="ros-node cursor-pointer" data-node="slam">
+                <rect x="210" y="58" width="140" height="52" rx="8" fill="var(--content)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="280" y="80" text-anchor="middle" fill="var(--foreground)" font-size="12" font-weight="600">slam_toolbox</text>
+                <text x="280" y="98" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">/map + map→odom</text>
+              </g>
+
+              <g class="ros-node cursor-pointer" data-node="rtabmap">
+                <rect x="210" y="148" width="140" height="52" rx="8" fill="var(--content)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="280" y="170" text-anchor="middle" fill="var(--foreground)" font-size="12" font-weight="600">rtabmap_slam</text>
+                <text x="280" y="188" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">3D MapCloud</text>
+              </g>
+
+              <g class="ros-node cursor-pointer" data-node="nav2">
+                <rect x="210" y="238" width="140" height="52" rx="8" fill="var(--content)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="280" y="260" text-anchor="middle" fill="var(--foreground)" font-size="12" font-weight="600">nav2_stack</text>
+                <text x="280" y="278" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">Costmap + /cmd_vel</text>
+              </g>
+
+              <g class="ros-node cursor-pointer" data-node="foxglove_bridge">
+                <rect x="385" y="108" width="125" height="56" rx="8" fill="var(--content)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="447" y="132" text-anchor="middle" fill="var(--foreground)" font-size="12" font-weight="600">foxglove_bridge</text>
+                <text x="447" y="150" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">ws://PI:8765</text>
+              </g>
+
+              <g class="ros-node cursor-pointer" data-node="motor_mcu">
+                <rect x="385" y="238" width="125" height="56" rx="8" fill="var(--content)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="447" y="262" text-anchor="middle" fill="var(--foreground)" font-size="12" font-weight="600">ESP32 / micro-ROS</text>
+                <text x="447" y="280" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">Motor + Enkoder</text>
+              </g>
+
+              <g class="ros-node cursor-pointer" data-node="pc_viz">
+                <rect x="555" y="110" width="160" height="125" rx="8" fill="var(--content)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="635" y="142" text-anchor="middle" fill="var(--foreground)" font-size="12" font-weight="600">Foxglove Studio</text>
+                <text x="635" y="164" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">yoki RViz2</text>
+                <text x="635" y="190" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">2D Goal Pose</text>
+                <text x="635" y="210" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">Jonli /map &amp; /scan</text>
+              </g>
+            </svg>
+          </div>
+
+          <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-3 space-y-2">
+            <div class="text-xs font-semibold text-[var(--foreground)]">Jonli TF Transformatsiya Daraxti (Simulyator bilan sinxron)</div>
+            <div id="tfTreeBox" class="font-mono text-xs space-y-1 text-[var(--foreground)]"></div>
+          </div>
+        </div>
+
+        <div class="lg:col-span-5 bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 sm:p-4 space-y-3 min-w-0">
+          <div class="flex items-center justify-between">
+            <h2 id="nodeTitle" class="text-sm font-semibold text-[var(--primary)]">ldlidar_stl_ros2</h2>
+            <span id="nodeQos" class="text-xs px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]">QoS: Best Effort</span>
+          </div>
+          <p id="nodeDesc" class="text-xs text-[var(--muted-foreground)]"></p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+            <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-2">
+              <div class="text-[var(--muted-foreground)] mb-1">Obunalar (Sub)</div>
+              <div id="nodeSubs" class="font-mono text-[var(--foreground)]"></div>
+            </div>
+            <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-2">
+              <div class="text-[var(--muted-foreground)] mb-1">Chiqishlar (Pub)</div>
+              <div id="nodePubs" class="font-mono text-[var(--foreground)]"></div>
+            </div>
+          </div>
+          <div class="space-y-1">
+            <div class="text-xs font-medium text-[var(--foreground)]">Jonli Topic Ma’lumoti (simulyatsiyadan):</div>
+            <pre id="nodePayload" class="text-xs font-mono bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-2.5 overflow-x-auto text-[var(--code-foreground)] leading-relaxed"></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: APPARAT & RPI 4 YUKLAMA -->
+    <section id="tab-hw" class="hidden space-y-3 min-w-0">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 min-w-0">
+        <div class="lg:col-span-6 bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 sm:p-4 space-y-3">
+          <h2 class="text-sm font-semibold text-[var(--foreground)]">Apparat Komplekti (Mavjud vs To‘liq AMR uchun kerak)</h2>
+
+          <div class="space-y-2">
+            <div class="text-xs font-semibold text-[var(--success)]">Sizda mavjud apparatlar</div>
+            <div class="space-y-1.5 text-xs">
+              <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-2.5">
+                <div class="font-medium text-[var(--foreground)]">Raspberry Pi 4 (8GB) · OS Lite 64-bit + Docker</div>
+                <div class="text-[var(--muted-foreground)] mt-0.5">Asosiy bort kompyuteri: ROS 2 Humble konteynerida SLAM, Odometriya va Nav2 ni yuritadi.</div>
+              </div>
+              <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-2.5">
+                <div class="font-medium text-[var(--foreground)]">LDRobot LD19 (360° 2D LiDAR)</div>
+                <div class="text-[var(--muted-foreground)] mt-0.5">230400 baud UART/USB; 10 Hz da 360° tekislik xaritasi (`/scan`) va halqa yopish (Loop Closure).</div>
+              </div>
+              <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-2.5">
+                <div class="font-medium text-[var(--foreground)]">Angstrong Nuwa-HP60C (3D RGB-D Kamera)</div>
+                <div class="text-[var(--muted-foreground)] mt-0.5">USB 3482:6723; 73.8° burchakda 0.2–4m 3D chuqurlik — past to‘siqlarni aniqlash va 3D RTAB-Map uchun.</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-2 pt-2 border-t border-[var(--card-border)]">
+            <div class="text-xs font-semibold text-[var(--warning)]">Avtonom yuradigan AMR bo‘lishi uchun qo‘shiladigan qismlar</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-2.5">
+                <div class="font-medium text-[var(--foreground)]">1. Shassi + Enkoderli motorlar</div>
+                <div class="text-[var(--muted-foreground)] mt-0.5">2 ta DC motor (Hall enkoderli) + tayanch g‘ildirak (diff-drive).</div>
+              </div>
+              <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-2.5">
+                <div class="font-medium text-[var(--foreground)]">2. Motor drayveri + ESP32</div>
+                <div class="text-[var(--muted-foreground)] mt-0.5">L298N/TB6612/BTS7960 + ESP32 (`micro-ROS` PID va `/odom`).</div>
+              </div>
+              <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-2.5">
+                <div class="font-medium text-[var(--foreground)]">3. IMU sensori (ixtiyoriy, foydali)</div>
+                <div class="text-[var(--muted-foreground)] mt-0.5">MPU6050 / BNO055 — `ekf_node` bilan burilish driftini keskin kamaytiradi.</div>
+              </div>
+              <div class="bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-2.5">
+                <div class="font-medium text-[var(--foreground)]">4. Quvvat tizimi</div>
+                <div class="text-[var(--muted-foreground)] mt-0.5">12V Li-Ion batareya + RPi 4 uchun 5V/5A UBEC (stabilizator).</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="lg:col-span-6 bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 sm:p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-semibold text-[var(--foreground)]">Raspberry Pi 4 (8GB) CPU &amp; RAM Yuklama Kalkulyatori</h2>
+            <span class="text-xs text-[var(--muted-foreground)]">4× Cortex-A72 · 8192 MB</span>
+          </div>
+
+          <div id="loadToggles" class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs"></div>
+
+          <div class="space-y-3 pt-2 border-t border-[var(--card-border)]">
+            <div class="space-y-1">
+              <div class="flex justify-between text-xs">
+                <span class="text-[var(--muted-foreground)]">CPU Yuklamasi (4 yadro umumiy)</span>
+                <span id="cpuReadout" class="font-mono font-semibold text-[var(--foreground)]">0%</span>
+              </div>
+              <div class="w-full h-3 rounded-full bg-[var(--content)] border border-[var(--card-border)] overflow-hidden">
+                <div id="cpuBar" class="h-full bg-[var(--success)] transition-all duration-200" style="width: 0%"></div>
+              </div>
+            </div>
+
+            <div class="space-y-1">
+              <div class="flex justify-between text-xs">
+                <span class="text-[var(--muted-foreground)]">RAM Xotira (8192 MB dan)</span>
+                <span id="ramReadout" class="font-mono font-semibold text-[var(--foreground)]">0 MB</span>
+              </div>
+              <div class="w-full h-3 rounded-full bg-[var(--content)] border border-[var(--card-border)] overflow-hidden">
+                <div id="ramBar" class="h-full bg-[var(--primary)] transition-all duration-200" style="width: 0%"></div>
+              </div>
+            </div>
+
+            <div id="loadAdvice" class="text-xs bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-2.5 text-[var(--foreground)]"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    (function () {
+      const WORLD_W = 10.0;
+      const WORLD_H = 7.0;
+      const RES = 0.1;
+      const GRID_W = 100;
+      const GRID_H = 70;
+
+      const STATIC_RECTS = [
+        { x: 0.0, y: 0.0, w: 10.0, h: 0.16, type: 'wall' },
+        { x: 0.0, y: 6.84, w: 10.0, h: 0.16, type: 'wall' },
+        { x: 0.0, y: 0.16, w: 0.16, h: 6.68, type: 'wall' },
+        { x: 9.84, y: 0.16, w: 0.16, h: 6.68, type: 'wall' },
+        { x: 2.2, y: 1.5, w: 1.6, h: 0.8, type: 'wall' },
+        { x: 2.2, y: 4.7, w: 1.6, h: 0.8, type: 'wall' },
+        { x: 6.3, y: 1.4, w: 1.8, h: 0.8, type: 'wall' },
+        { x: 6.5, y: 3.9, w: 0.7, h: 1.5, type: 'wall' },
+      ];
+
+      const AGV_LOOP = [
+        { x: 1.1, y: 0.85 },
+        { x: 8.95, y: 0.85 },
+        { x: 8.95, y: 6.15 },
+        { x: 1.1, y: 6.15 },
+      ];
+
+      const state = {
+        mode: 'AMR',
+        tool: 'goal',
+        paused: false,
+        personActive: true,
+        multiGoal: false,
+        rosTime: 0.0,
+        robot: { x: 1.35, y: 3.5, yaw: 0.0, v: 0.0, w: 0.0, radius: 0.24 },
+        agvTargetIdx: 1,
+        goals: [{ x: 8.4, y: 3.1 }],
+        path: [],
+        replanCount: 0,
+        replanFlash: 0.0,
+        statusText: 'NAVIGATSIYA',
+        statusKind: 'ok',
+        dynObstacles: [
+          { x: 4.85, y: 3.35, r: 0.28, type: 'high' },
+          { x: 5.45, y: 2.65, r: 0.24, type: 'low' },
+        ],
+        person: { x: 4.95, y: 1.2, dir: 1, r: 0.22, speed: 0.55 },
+        slamLogOdds: new Int8Array(GRID_W * GRID_H),
+        costGrid: new Uint8Array(GRID_W * GRID_H),
+        ld19Scan: [],
+        hp60cScan: [],
+        keys: {},
+        selectedNode: 'ld19',
+        layers: { world: true, slam: true, costmap: true, ld19: true, hp60c: true, path: true },
+        hwModules: {
+          ld19: true,
+          icp: true,
+          slam: true,
+          hp60c: true,
+          rtabmap: false,
+          nav2: true,
+          foxglove: true,
+          rviz_local: false,
+        },
+      };
+
+      function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+      function normAngle(a) {
+        while (a > Math.PI) a -= 2 * Math.PI;
+        while (a < -Math.PI) a += 2 * Math.PI;
+        return a;
+      }
+      function worldToCell(x, y) {
+        return {
+          gx: clamp(Math.floor(x / RES), 0, GRID_W - 1),
+          gy: clamp(Math.floor(y / RES), 0, GRID_H - 1),
+        };
+      }
+      function cellToWorld(gx, gy) {
+        return { x: (gx + 0.5) * RES, y: (gy + 0.5) * RES };
+      }
+
+      function pointHitsObstacle(px, py, includeLow) {
+        for (let i = 0; i < STATIC_RECTS.length; i++) {
+          const r = STATIC_RECTS[i];
+          if (px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h) return 'wall';
+        }
+        for (let i = 0; i < state.dynObstacles.length; i++) {
+          const o = state.dynObstacles[i];
+          if (!includeLow && o.type === 'low') continue;
+          const dx = px - o.x, dy = py - o.y;
+          if (dx * dx + dy * dy <= o.r * o.r) return o.type;
+        }
+        if (state.personActive) {
+          const dx = px - state.person.x, dy = py - state.person.y;
+          if (dx * dx + dy * dy <= state.person.r * state.person.r) return 'person';
+        }
+        return null;
+      }
+
+      function raycast(ox, oy, ang, maxRange, includeLow) {
+        const step = 0.05;
+        const dx = Math.cos(ang), dy = Math.sin(ang);
+        for (let d = 0.16; d <= maxRange; d += step) {
+          const px = ox + dx * d;
+          const py = oy + dy * d;
+          if (px < 0 || px >= WORLD_W || py < 0 || py >= WORLD_H) {
+            return { dist: d, hit: true, kind: 'wall', x: px, y: py };
+          }
+          const kind = pointHitsObstacle(px, py, includeLow);
+          if (kind) {
+            return { dist: d, hit: true, kind, x: px, y: py };
+          }
+        }
+        return { dist: maxRange, hit: false, kind: null, x: ox + dx * maxRange, y: oy + dy * maxRange };
+      }
+
+      function bresenhamLine(x0, y0, x1, y1, markEndHit) {
+        let dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+        let dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+        let err = dx + dy;
+        let x = x0, y = y0;
+        while (true) {
+          const idx = y * GRID_W + x;
+          if (x === x1 && y === y1) {
+            if (markEndHit) state.slamLogOdds[idx] = Math.min(100, state.slamLogOdds[idx] + 28);
+            else state.slamLogOdds[idx] = Math.max(-100, state.slamLogOdds[idx] - 6);
+            break;
+          }
+          state.slamLogOdds[idx] = Math.max(-100, state.slamLogOdds[idx] - 6);
+          const e2 = 2 * err;
+          if (e2 >= dy) { err += dy; x += sx; }
+          if (e2 <= dx) { err += dx; y += sy; }
+        }
+      }
+
+      function updateSensorsAndSlam() {
+        const rx = state.robot.x, ry = state.robot.y, ryaw = state.robot.yaw;
+        const rCell = worldToCell(rx, ry);
+
+        const ld = [];
+        for (let i = 0; i < 180; i++) {
+          const rel = (i * 2 - 180) * Math.PI / 180;
+          const res = raycast(rx, ry, ryaw + rel, 12.0, false);
+          ld.push({ rel, dist: res.dist, hit: res.hit, kind: res.kind, x: res.x, y: res.y });
+          const traceDist = Math.min(res.dist, 7.5);
+          const tx = rx + Math.cos(ryaw + rel) * traceDist;
+          const ty = ry + Math.sin(ryaw + rel) * traceDist;
+          const tCell = worldToCell(tx, ty);
+          bresenhamLine(rCell.gx, rCell.gy, tCell.gx, tCell.gy, res.hit && res.dist <= 7.5);
+        }
+        state.ld19Scan = ld;
+
+        const hp = [];
+        const halfFov = 36.9 * Math.PI / 180;
+        for (let i = 0; i < 74; i++) {
+          const rel = -halfFov + (i / 73) * (2 * halfFov);
+          const res = raycast(rx, ry, ryaw + rel, 4.0, true);
+          const valid = res.dist >= 0.20 && res.dist <= 4.0;
+          hp.push({ rel, dist: res.dist, hit: res.hit && valid, kind: res.kind, x: res.x, y: res.y });
+          if (res.hit && res.kind === 'low' && res.dist <= 3.8) {
+            const tCell = worldToCell(res.x, res.y);
+            state.slamLogOdds[tCell.gy * GRID_W + tCell.gx] = Math.min(100, state.slamLogOdds[tCell.gy * GRID_W + tCell.gx] + 30);
+          }
+        }
+        state.hp60cScan = hp;
+      }
+
+      function rebuildCostmap() {
+        state.costGrid.fill(0);
+        const occupied = [];
+        for (let gy = 0; gy < GRID_H; gy++) {
+          for (let gx = 0; gx < GRID_W; gx++) {
+            if (state.slamLogOdds[gy * GRID_W + gx] > 20) occupied.push([gx, gy]);
+          }
+        }
+        for (let i = 0; i < state.ld19Scan.length; i++) {
+          const b = state.ld19Scan[i];
+          if (b.hit && b.dist < 4.5) {
+            const c = worldToCell(b.x, b.y);
+            occupied.push([c.gx, c.gy]);
+          }
+        }
+        for (let i = 0; i < state.hp60cScan.length; i++) {
+          const b = state.hp60cScan[i];
+          if (b.hit && b.dist < 4.0) {
+            const c = worldToCell(b.x, b.y);
+            occupied.push([c.gx, c.gy]);
+          }
+        }
+
+        const rLethal = 2;
+        const rSoft = 4;
+        for (let k = 0; k < occupied.length; k++) {
+          const [ox, oy] = occupied[k];
+          for (let dy = -rSoft; dy <= rSoft; dy++) {
+            const ny = oy + dy;
+            if (ny < 0 || ny >= GRID_H) continue;
+            for (let dx = -rSoft; dx <= rSoft; dx++) {
+              const nx = ox + dx;
+              if (nx < 0 || nx >= GRID_W) continue;
+              const dist = Math.hypot(dx, dy);
+              const idx = ny * GRID_W + nx;
+              if (dist <= rLethal) {
+                state.costGrid[idx] = 255;
+              } else if (dist <= rSoft) {
+                const penalty = Math.round((1 - (dist - rLethal) / (rSoft - rLethal + 0.1)) * 140);
+                if (penalty > state.costGrid[idx]) state.costGrid[idx] = penalty;
+              }
+            }
+          }
+        }
+      }
+
+      function findNearestFreeCell(gx, gy) {
+        if (state.costGrid[gy * GRID_W + gx] < 255) return { gx, gy };
+        for (let rad = 1; rad <= 8; rad++) {
+          for (let dy = -rad; dy <= rad; dy++) {
+            for (let dx = -rad; dx <= rad; dx++) {
+              const nx = clamp(gx + dx, 0, GRID_W - 1);
+              const ny = clamp(gy + dy, 0, GRID_H - 1);
+              if (state.costGrid[ny * GRID_W + nx] < 255) return { gx: nx, gy: ny };
+            }
+          }
+        }
+        return { gx, gy };
+      }
+
+      function computeAStarPath(goalX, goalY) {
+        const s0 = findNearestFreeCell(worldToCell(state.robot.x, state.robot.y).gx, worldToCell(state.robot.x, state.robot.y).gy);
+        const g0 = findNearestFreeCell(worldToCell(goalX, goalY).gx, worldToCell(goalX, goalY).gy);
+        const startIdx = s0.gy * GRID_W + s0.gx;
+        const goalIdx = g0.gy * GRID_W + g0.gx;
+
+        const gScore = new Float32Array(GRID_W * GRID_H).fill(Infinity);
+        const fScore = new Float32Array(GRID_W * GRID_H).fill(Infinity);
+        const parent = new Int32Array(GRID_W * GRID_H).fill(-1);
+        const closed = new Uint8Array(GRID_W * GRID_H);
+        const open = [startIdx];
+        gScore[startIdx] = 0;
+        fScore[startIdx] = Math.hypot(g0.gx - s0.gx, g0.gy - s0.gy);
+
+        const dirs = [
+          [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
+          [1, 1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [-1, -1, 1.414],
+        ];
+
+        let iterations = 0;
+        while (open.length > 0 && iterations < 5500) {
+          iterations++;
+          let bestPos = 0;
+          for (let i = 1; i < open.length; i++) {
+            if (fScore[open[i]] < fScore[open[bestPos]]) bestPos = i;
+          }
+          const cur = open.splice(bestPos, 1)[0];
+          if (cur === goalIdx) {
+            const pts = [];
+            let trace = cur;
+            while (trace !== -1) {
+              const cx = trace % GRID_W;
+              const cy = Math.floor(trace / GRID_W);
+              pts.push(cellToWorld(cx, cy));
+              trace = parent[trace];
+            }
+            pts.reverse();
+            return pts;
+          }
+          closed[cur] = 1;
+          const cx = cur % GRID_W;
+          const cy = Math.floor(cur / GRID_W);
+
+          for (let d = 0; d < dirs.length; d++) {
+            const nx = cx + dirs[d][0], ny = cy + dirs[d][1];
+            if (nx < 0 || nx >= GRID_W || ny < 0 || ny >= GRID_H) continue;
+            const nIdx = ny * GRID_W + nx;
+            if (closed[nIdx]) continue;
+            const cVal = state.costGrid[nIdx];
+            if (cVal >= 255) continue;
+            const tentative = gScore[cur] + dirs[d][2] + (cVal / 255) * 3.5;
+            if (tentative < gScore[nIdx]) {
+              parent[nIdx] = cur;
+              gScore[nIdx] = tentative;
+              fScore[nIdx] = tentative + Math.hypot(g0.gx - nx, g0.gy - ny);
+              if (open.indexOf(nIdx) === -1) open.push(nIdx);
+            }
+          }
+        }
+        return [];
+      }
+
+      function pathIsBlocked(path) {
+        if (!path || path.length === 0) return true;
+        const checkLimit = Math.min(path.length, 28);
+        for (let i = 0; i < checkLimit; i++) {
+          const c = worldToCell(path[i].x, path[i].y);
+          if (state.costGrid[c.gy * GRID_W + c.gx] >= 255) return true;
+        }
+        return false;
+      }
+
+      function moveRobotWithCollision(v, w, dt) {
+        const nyaw = normAngle(state.robot.yaw + w * dt);
+        const nx = state.robot.x + Math.cos(nyaw) * v * dt;
+        const ny = state.robot.y + Math.sin(nyaw) * v * dt;
+        let blocked = false;
+        const rad = state.robot.radius * 0.85;
+        for (let k = 0; k < 8; k++) {
+          const a = (k * Math.PI) / 4;
+          const hit = pointHitsObstacle(nx + Math.cos(a) * rad, ny + Math.sin(a) * rad, false);
+          if (hit === 'wall' || hit === 'high') { blocked = true; break; }
+        }
+        state.robot.yaw = nyaw;
+        if (!blocked) {
+          state.robot.x = clamp(nx, 0.3, WORLD_W - 0.3);
+          state.robot.y = clamp(ny, 0.3, WORLD_H - 0.3);
+          state.robot.v = v;
+        } else {
+          state.robot.v = 0.0;
+        }
+        state.robot.w = w;
+      }
+
+      function stepSimulation(dt) {
+        if (state.paused) return;
+        state.rosTime += dt;
+        if (state.replanFlash > 0) state.replanFlash = Math.max(0, state.replanFlash - dt);
+
+        if (state.personActive) {
+          state.person.y += state.person.dir * state.person.speed * dt;
+          if (state.person.y >= 5.9) { state.person.y = 5.9; state.person.dir = -1; }
+          if (state.person.y <= 1.1) { state.person.y = 1.1; state.person.dir = 1; }
+        }
+
+        updateSensorsAndSlam();
+        rebuildCostmap();
+
+        if (state.mode === 'TELEOP') {
+          let v = 0, w = 0;
+          if (state.keys.w || state.keys.ArrowUp) v += 0.85;
+          if (state.keys.s || state.keys.ArrowDown) v -= 0.6;
+          if (state.keys.a || state.keys.ArrowLeft) w -= 2.2;
+          if (state.keys.d || state.keys.ArrowRight) w += 2.2;
+          moveRobotWithCollision(v, w, dt);
+          state.statusText = v === 0 && w === 0 ? 'TELEOP · KUTMOQDA' : 'TELEOP · HARAKATDA';
+          state.statusKind = 'info';
+          return;
+        }
+
+        if (state.mode === 'AGV') {
+          const target = AGV_LOOP[state.agvTargetIdx];
+          const dx = target.x - state.robot.x;
+          const dy = target.y - state.robot.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 0.28) {
+            state.agvTargetIdx = (state.agvTargetIdx + 1) % AGV_LOOP.length;
+          }
+          const desiredYaw = Math.atan2(dy, dx);
+          const yawErr = normAngle(desiredYaw - state.robot.yaw);
+
+          let blocked = false;
+          for (let i = 0; i < state.ld19Scan.length; i++) {
+            const b = state.ld19Scan[i];
+            if (b.hit && Math.abs(b.rel) < 0.42 && b.dist < 0.85) { blocked = true; break; }
+          }
+          if (!blocked) {
+            for (let i = 0; i < state.hp60cScan.length; i++) {
+              const b = state.hp60cScan[i];
+              if (b.hit && Math.abs(b.rel) < 0.42 && b.dist < 0.85) { blocked = true; break; }
+            }
+          }
+          if (blocked) {
+            state.robot.v = 0;
+            state.robot.w = 0;
+            state.statusText = 'TO‘XTADI — YO‘L BAND';
+            state.statusKind = 'error';
+          } else {
+            const w = clamp(yawErr * 2.6, -2.0, 2.0);
+            const v = Math.abs(yawErr) > 0.6 ? 0.15 : 0.72;
+            moveRobotWithCollision(v, w, dt);
+            state.statusText = 'AGV · CHIZIQLI YO‘L';
+            state.statusKind = 'ok';
+          }
+          return;
+        }
+
+        if (state.goals.length === 0) {
+          state.path = [];
+          state.robot.v = 0;
+          state.robot.w = 0;
+          state.statusText = 'YETIB KELDI · MAQSAD KUTMOQDA';
+          state.statusKind = 'ok';
+          return;
+        }
+
+        const goal = state.goals[0];
+        const distToGoal = Math.hypot(goal.x - state.robot.x, goal.y - state.robot.y);
+        if (distToGoal < 0.28) {
+          state.goals.shift();
+          state.path = [];
+          if (state.goals.length === 0) {
+            state.robot.v = 0; state.robot.w = 0;
+            state.statusText = 'YETIB KELDI';
+            state.statusKind = 'ok';
+            return;
+          }
+        }
+
+        const activeGoal = state.goals[0];
+        if (state.path.length === 0 || pathIsBlocked(state.path)) {
+          const hadPath = state.path.length > 0;
+          state.path = computeAStarPath(activeGoal.x, activeGoal.y);
+          if (hadPath && state.path.length > 0) {
+            state.replanCount += 1;
+            state.replanFlash = 1.6;
+          }
+        }
+
+        if (state.path.length === 0) {
+          state.robot.v = 0;
+          state.robot.w = 0.6;
+          state.statusText = 'YO‘L TOPILMADI — QIDIRMOQDA';
+          state.statusKind = 'warn';
+          return;
+        }
+
+        let lookPt = state.path[state.path.length - 1];
+        for (let i = 0; i < state.path.length; i++) {
+          if (Math.hypot(state.path[i].x - state.robot.x, state.path[i].y - state.robot.y) >= 0.45) {
+            lookPt = state.path[i];
+            break;
+          }
+        }
+        const desiredYaw = Math.atan2(lookPt.y - state.robot.y, lookPt.x - state.robot.x);
+        const yawErr = normAngle(desiredYaw - state.robot.yaw);
+        const w = clamp(yawErr * 2.8, -2.3, 2.3);
+        const v = Math.abs(yawErr) > 0.75 ? 0.14 : 0.78;
+        moveRobotWithCollision(v, w, dt);
+
+        if (state.replanFlash > 0) {
+          state.statusText = 'MARSHRUT QAYTA HISOBLANDI';
+          state.statusKind = 'warn';
+        } else {
+          state.statusText = 'AMR · NAVIGATSIYA';
+          state.statusKind = 'ok';
+        }
+      }
+
+      function getCanvasPalette() {
+        const isLight = document.documentElement.classList.contains('light');
+        const cs = getComputedStyle(document.documentElement);
+        return {
+          isLight,
+          bg: isLight ? '#f4f6f9' : '#131720',
+          grid: isLight ? 'rgba(15,23,42,0.08)' : 'rgba(148,163,184,0.10)',
+          wall: isLight ? '#334155' : '#475569',
+          slamFree: isLight ? 'rgba(255,255,255,0.85)' : 'rgba(226,232,240,0.20)',
+          slamOcc: isLight ? '#0f172a' : '#f8fafc',
+          text: isLight ? '#0f172a' : '#e2e8f0',
+          muted: isLight ? '#475569' : '#94a3b8',
+          primary: cs.getPropertyValue('--primary').trim() || '#3b82f6',
+          success: cs.getPropertyValue('--success').trim() || '#22c55e',
+          warning: cs.getPropertyValue('--warning').trim() || '#f59e0b',
+          error: cs.getPropertyValue('--error').trim() || '#ef4444',
+        };
+      }
+
+      const arenaCanvas = document.getElementById('arenaCanvas');
+      const arenaCtx = arenaCanvas.getContext('2d');
+      const radarCanvas = document.getElementById('radarCanvas');
+      const radarCtx = radarCanvas.getContext('2d');
+      const depthCanvas = document.getElementById('depthCanvas');
+      const depthCtx = depthCanvas.getContext('2d');
+
+      function drawArena() {
+        const pal = getCanvasPalette();
+        const W = arenaCanvas.width, H = arenaCanvas.height;
+        const sx = W / WORLD_W, sy = H / WORLD_H;
+
+        arenaCtx.fillStyle = pal.bg;
+        arenaCtx.fillRect(0, 0, W, H);
+
+        arenaCtx.strokeStyle = pal.grid;
+        arenaCtx.lineWidth = 1;
+        for (let x = 0; x <= WORLD_W; x += 1) {
+          arenaCtx.beginPath(); arenaCtx.moveTo(x * sx, 0); arenaCtx.lineTo(x * sx, H); arenaCtx.stroke();
+        }
+        for (let y = 0; y <= WORLD_H; y += 1) {
+          arenaCtx.beginPath(); arenaCtx.moveTo(0, y * sy); arenaCtx.lineTo(W, y * sy); arenaCtx.stroke();
+        }
+
+        if (state.layers.slam) {
+          const cw = sx * RES, ch = sy * RES;
+          for (let gy = 0; gy < GRID_H; gy++) {
+            for (let gx = 0; gx < GRID_W; gx++) {
+              const lo = state.slamLogOdds[gy * GRID_W + gx];
+              if (lo < -15) {
+                arenaCtx.fillStyle = pal.slamFree;
+                arenaCtx.fillRect(gx * cw, gy * ch, cw + 0.4, ch + 0.4);
+              } else if (lo > 20) {
+                arenaCtx.fillStyle = pal.slamOcc;
+                arenaCtx.fillRect(gx * cw, gy * ch, cw + 0.4, ch + 0.4);
+              }
+            }
+          }
+        }
+
+        if (state.layers.costmap) {
+          const cw = sx * RES, ch = sy * RES;
+          for (let gy = 0; gy < GRID_H; gy++) {
+            for (let gx = 0; gx < GRID_W; gx++) {
+              const c = state.costGrid[gy * GRID_W + gx];
+              if (c >= 255) {
+                arenaCtx.fillStyle = 'rgba(239, 68, 68, 0.30)';
+                arenaCtx.fillRect(gx * cw, gy * ch, cw, ch);
+              } else if (c > 20) {
+                arenaCtx.fillStyle = 'rgba(59, 130, 246, 0.16)';
+                arenaCtx.fillRect(gx * cw, gy * ch, cw, ch);
+              }
+            }
+          }
+        }
+
+        if (state.mode === 'AGV') {
+          arenaCtx.save();
+          arenaCtx.strokeStyle = pal.warning;
+          arenaCtx.lineWidth = 3;
+          arenaCtx.setLineDash([10, 8]);
+          arenaCtx.beginPath();
+          AGV_LOOP.forEach((p, idx) => {
+            if (idx === 0) arenaCtx.moveTo(p.x * sx, p.y * sy);
+            else arenaCtx.lineTo(p.x * sx, p.y * sy);
+          });
+          arenaCtx.closePath();
+          arenaCtx.stroke();
+          arenaCtx.restore();
+        }
+
+        if (state.layers.world) {
+          STATIC_RECTS.forEach((r) => {
+            arenaCtx.fillStyle = pal.wall;
+            arenaCtx.fillRect(r.x * sx, r.y * sy, r.w * sx, r.h * sy);
+          });
+          state.dynObstacles.forEach((o) => {
+            arenaCtx.beginPath();
+            arenaCtx.arc(o.x * sx, o.y * sy, o.r * sx, 0, Math.PI * 2);
+            arenaCtx.fillStyle = o.type === 'low' ? '#f59e0b' : '#64748b';
+            arenaCtx.fill();
+            arenaCtx.lineWidth = 2;
+            arenaCtx.strokeStyle = o.type === 'low' ? '#fef08a' : '#cbd5e1';
+            arenaCtx.stroke();
+            arenaCtx.fillStyle = pal.text;
+            arenaCtx.font = '12px sans-serif';
+            arenaCtx.fillText(o.type === 'low' ? '3D' : 'Quti', o.x * sx - 11, o.y * sy - o.r * sy - 5);
+          });
+          if (state.personActive) {
+            const p = state.person;
+            arenaCtx.beginPath();
+            arenaCtx.arc(p.x * sx, p.y * sy, p.r * sx, 0, Math.PI * 2);
+            arenaCtx.fillStyle = '#a855f7';
+            arenaCtx.fill();
+            arenaCtx.strokeStyle = '#f3e8ff';
+            arenaCtx.lineWidth = 2;
+            arenaCtx.stroke();
+            arenaCtx.fillStyle = pal.text;
+            arenaCtx.font = '12px sans-serif';
+            arenaCtx.fillText('Odam', p.x * sx - 16, p.y * sy - p.r * sy - 5);
+          }
+        }
+
+        if (state.layers.hp60c) {
+          arenaCtx.save();
+          arenaCtx.fillStyle = 'rgba(6, 182, 212, 0.14)';
+          arenaCtx.strokeStyle = 'rgba(6, 182, 212, 0.65)';
+          arenaCtx.lineWidth = 1.5;
+          arenaCtx.beginPath();
+          arenaCtx.moveTo(state.robot.x * sx, state.robot.y * sy);
+          for (let i = 0; i < state.hp60cScan.length; i++) {
+            const b = state.hp60cScan[i];
+            const d = Math.min(b.dist, 4.0);
+            const px = (state.robot.x + Math.cos(state.robot.yaw + b.rel) * d) * sx;
+            const py = (state.robot.y + Math.sin(state.robot.yaw + b.rel) * d) * sy;
+            arenaCtx.lineTo(px, py);
+          }
+          arenaCtx.closePath();
+          arenaCtx.fill();
+          arenaCtx.stroke();
+          arenaCtx.restore();
+        }
+
+        if (state.layers.ld19) {
+          arenaCtx.fillStyle = '#ef4444';
+          for (let i = 0; i < state.ld19Scan.length; i++) {
+            const b = state.ld19Scan[i];
+            if (b.hit) {
+              arenaCtx.fillRect(b.x * sx - 2, b.y * sy - 2, 4, 4);
+            }
+          }
+        }
+
+        if (state.layers.path && state.mode === 'AMR') {
+          if (state.path.length > 1) {
+            arenaCtx.save();
+            arenaCtx.strokeStyle = '#3b82f6';
+            arenaCtx.lineWidth = 3;
+            arenaCtx.beginPath();
+            state.path.forEach((p, i) => {
+              if (i === 0) arenaCtx.moveTo(p.x * sx, p.y * sy);
+              else arenaCtx.lineTo(p.x * sx, p.y * sy);
+            });
+            arenaCtx.stroke();
+            arenaCtx.restore();
+          }
+          state.goals.forEach((g, idx) => {
+            arenaCtx.beginPath();
+            arenaCtx.arc(g.x * sx, g.y * sy, 9, 0, Math.PI * 2);
+            arenaCtx.fillStyle = idx === 0 ? 'rgba(34, 197, 94, 0.35)' : 'rgba(59, 130, 246, 0.35)';
+            arenaCtx.fill();
+            arenaCtx.lineWidth = 2;
+            arenaCtx.strokeStyle = idx === 0 ? '#22c55e' : '#3b82f6';
+            arenaCtx.stroke();
+            arenaCtx.fillStyle = pal.text;
+            arenaCtx.font = 'bold 12px sans-serif';
+            arenaCtx.fillText(String(idx + 1), g.x * sx - 4, g.y * sy + 4);
+          });
+        }
+
+        arenaCtx.save();
+        arenaCtx.translate(state.robot.x * sx, state.robot.y * sy);
+        arenaCtx.rotate(state.robot.yaw);
+        const rr = state.robot.radius * sx;
+        arenaCtx.fillStyle = '#0ea5e9';
+        arenaCtx.strokeStyle = '#ffffff';
+        arenaCtx.lineWidth = 2;
+        arenaCtx.beginPath();
+        arenaCtx.arc(0, 0, rr, 0, Math.PI * 2);
+        arenaCtx.fill();
+        arenaCtx.stroke();
+        arenaCtx.fillStyle = '#fef08a';
+        arenaCtx.beginPath();
+        arenaCtx.moveTo(rr * 0.9, 0);
+        arenaCtx.lineTo(-rr * 0.2, -rr * 0.45);
+        arenaCtx.lineTo(-rr * 0.2, rr * 0.45);
+        arenaCtx.closePath();
+        arenaCtx.fill();
+        arenaCtx.restore();
+
+        if (state.statusKind === 'error' || state.replanFlash > 0) {
+          const msg = state.statusKind === 'error' ? 'TO‘XTADI — YO‘L BAND (AGV)' : 'MARSHRUT QAYTA HISOBLANDI (AMR)';
+          const fill = state.statusKind === 'error' ? 'rgba(220, 38, 38, 0.92)' : 'rgba(217, 119, 6, 0.92)';
+          arenaCtx.fillStyle = fill;
+          arenaCtx.fillRect(W / 2 - 155, 16, 310, 32);
+          arenaCtx.fillStyle = '#ffffff';
+          arenaCtx.font = 'bold 13px sans-serif';
+          arenaCtx.textAlign = 'center';
+          arenaCtx.fillText(msg, W / 2, 37);
+          arenaCtx.textAlign = 'left';
+        }
+      }
+
+      function drawRadar() {
+        const pal = getCanvasPalette();
+        const W = radarCanvas.width, H = radarCanvas.height;
+        const cx = W / 2, cy = H / 2 + 8;
+        const maxR = 4.5;
+        const scale = (Math.min(W, H) / 2 - 22) / maxR;
+
+        radarCtx.fillStyle = pal.bg;
+        radarCtx.fillRect(0, 0, W, H);
+
+        radarCtx.strokeStyle = pal.grid;
+        radarCtx.lineWidth = 1;
+        radarCtx.font = '12px monospace';
+        radarCtx.fillStyle = pal.muted;
+        for (let r = 1; r <= 4; r++) {
+          radarCtx.beginPath();
+          radarCtx.arc(cx, cy, r * scale, 0, Math.PI * 2);
+          radarCtx.stroke();
+          radarCtx.fillText(r + 'm', cx + 4, cy - r * scale + 12);
+        }
+
+        const halfFov = 36.9 * Math.PI / 180;
+        radarCtx.fillStyle = 'rgba(6, 182, 212, 0.14)';
+        radarCtx.beginPath();
+        radarCtx.moveTo(cx, cy);
+        radarCtx.arc(cx, cy, 4.0 * scale, -Math.PI / 2 - halfFov, -Math.PI / 2 + halfFov);
+        radarCtx.closePath();
+        radarCtx.fill();
+
+        let nearestMm = 99999, nearestDeg = 0;
+        radarCtx.fillStyle = '#ef4444';
+        for (let i = 0; i < state.ld19Scan.length; i++) {
+          const b = state.ld19Scan[i];
+          if (!b.hit || b.dist > maxR) continue;
+          const ang = b.rel - Math.PI / 2;
+          const px = cx + Math.cos(ang) * b.dist * scale;
+          const py = cy + Math.sin(ang) * b.dist * scale;
+          radarCtx.fillRect(px - 2, py - 2, 4, 4);
+          if (b.dist * 1000 < nearestMm) {
+            nearestMm = b.dist * 1000;
+            nearestDeg = (-b.rel * 180) / Math.PI;
+          }
+        }
+        radarCtx.fillStyle = '#22d3ee';
+        for (let i = 0; i < state.hp60cScan.length; i++) {
+          const b = state.hp60cScan[i];
+          if (!b.hit || b.dist > 4.0) continue;
+          const ang = b.rel - Math.PI / 2;
+          const px = cx + Math.cos(ang) * b.dist * scale;
+          const py = cy + Math.sin(ang) * b.dist * scale;
+          radarCtx.fillRect(px - 2, py - 2, 4, 4);
+          if (b.dist * 1000 < nearestMm) {
+            nearestMm = b.dist * 1000;
+            nearestDeg = (-b.rel * 180) / Math.PI;
+          }
+        }
+
+        radarCtx.fillStyle = '#22c55e';
+        radarCtx.beginPath();
+        radarCtx.moveTo(cx, cy - 7);
+        radarCtx.lineTo(cx - 5, cy + 5);
+        radarCtx.lineTo(cx + 5, cy + 5);
+        radarCtx.closePath();
+        radarCtx.fill();
+
+        document.getElementById('radarNearestText').textContent =
+          nearestMm < 90000 ? `${Math.round(nearestMm)} mm (${nearestDeg >= 0 ? '+' : ''}${nearestDeg.toFixed(1)}°)` : 'N/A';
+      }
+
+      function depthToTurboColor(d) {
+        if (d < 0.2 || d > 4.0) return '#1c1c21';
+        const t = clamp((d - 0.2) / 3.8, 0, 1);
+        const r = Math.round(255 * clamp(1.5 - Math.abs(4 * t - 3), 0, 1));
+        const g = Math.round(255 * clamp(1.5 - Math.abs(4 * t - 2), 0, 1));
+        const b = Math.round(255 * clamp(1.5 - Math.abs(4 * t - 1), 0, 1));
+        return `rgb(${r},${g},${b})`;
+      }
+
+      function drawDepthStrip() {
+        const W = depthCanvas.width, H = depthCanvas.height;
+        const cols = state.hp60cScan.length || 1;
+        const colW = W / cols;
+        depthCtx.fillStyle = '#18181b';
+        depthCtx.fillRect(0, 0, W, H);
+
+        for (let i = 0; i < cols; i++) {
+          const b = state.hp60cScan[i];
+          const color = b.hit ? depthToTurboColor(b.dist) : '#18181b';
+          depthCtx.fillStyle = color;
+          const x = i * colW;
+          if (b.kind === 'low') {
+            depthCtx.fillStyle = '#27272a';
+            depthCtx.fillRect(x, 0, colW + 1, H * 0.45);
+            depthCtx.fillStyle = color;
+            depthCtx.fillRect(x, H * 0.45, colW + 1, H * 0.55);
+          } else {
+            depthCtx.fillRect(x, 0, colW + 1, H);
+          }
+        }
+        depthCtx.strokeStyle = '#ffffff';
+        depthCtx.lineWidth = 1;
+        depthCtx.beginPath();
+        depthCtx.moveTo(W / 2 - 8, H / 2); depthCtx.lineTo(W / 2 + 8, H / 2);
+        depthCtx.moveTo(W / 2, H / 2 - 8); depthCtx.lineTo(W / 2, H / 2 + 8);
+        depthCtx.stroke();
+
+        const mid = state.hp60cScan[Math.floor(cols / 2)];
+        document.getElementById('hp60cCenterText').textContent =
+          mid && mid.hit ? `Markaz: ${Math.round(mid.dist * 1000)} mm` : 'Markaz: >4.0m';
+      }
+
+      function updateTelemetryUI() {
+        const badge = document.getElementById('headerStatusBadge');
+        badge.textContent = `${state.mode} · ${state.statusText}`;
+        const telState = document.getElementById('telState');
+        telState.textContent = state.statusText;
+        telState.className = 'font-semibold mt-0.5 ' + (
+          state.statusKind === 'error' ? 'text-[var(--error)]' :
+          state.statusKind === 'warn' ? 'text-[var(--warning)]' :
+          state.statusKind === 'info' ? 'text-[var(--primary)]' : 'text-[var(--success)]'
+        );
+
+        const deg = Math.round((state.robot.yaw * 180) / Math.PI);
+        document.getElementById('telPose').textContent = `${state.robot.x.toFixed(2)}, ${state.robot.y.toFixed(2)}, ${deg}°`;
+        document.getElementById('telVel').textContent = `${state.robot.v.toFixed(2)} m/s · ${state.robot.w.toFixed(2)} r/s`;
+        document.getElementById('rosClockText').textContent = `ROS: ${state.rosTime.toFixed(1)} s`;
+
+        let known = 0;
+        for (let i = 0; i < state.slamLogOdds.length; i++) {
+          if (Math.abs(state.slamLogOdds[i]) > 15) known++;
+        }
+        const pct = Math.round((known / state.slamLogOdds.length) * 100);
+        document.getElementById('telMap').textContent = `${pct}% · ${state.replanCount} marta`;
+      }
+
+      const NODE_INFO = {
+        ld19: {
+          title: 'ldlidar_stl_ros2_node',
+          qos: 'QoS: Best Effort',
+          desc: 'LDRobot LD19 2D lazer skanerdan 230400 baud UART orqali 360° skanlarni o‘qib, /scan topiciga yuboradi.',
+          subs: 'Serial: /dev/ttyUSB0',
+          pubs: '/scan (LaserScan)',
+          payload: () => ({
+            header: { frame_id: 'base_laser', stamp_s: Number(state.rosTime.toFixed(2)) },
+            angle_min: -3.1416,
+            angle_max: 3.1416,
+            range_min: 0.15,
+            range_max: 12.0,
+            beams: state.ld19Scan.length,
+            center_range_m: Number((state.ld19Scan[90]?.dist || 0).toFixed(3)),
+          }),
+        },
+        hp60c: {
+          title: 'hp60c_driver (Nuwa-HP60C)',
+          qos: 'QoS: SensorData',
+          desc: 'USB 3482:6723 MJPG kompozit oqimidan 640×480 RGB va 1/16 mm 3D Depth chiqaradi. Past 3D to‘siqlarni ham ko‘radi.',
+          subs: 'UVC /dev/video0 (640x642)',
+          pubs: '/camera/depth/image_raw, /camera/color/image_raw',
+          payload: () => ({
+            header: { frame_id: 'hp60c_depth_optical_frame' },
+            hfov_deg: 73.8,
+            range_m: [0.2, 4.0],
+            center_depth_mm: Math.round((state.hp60cScan[37]?.dist || 0) * 1000),
+            low_3d_obstacles_seen: state.hp60cScan.filter((b) => b.hit && b.kind === 'low').length,
+          }),
+        },
+        odom: {
+          title: 'icp_odometry / odom_publisher',
+          qos: 'QoS: Best Effort',
+          desc: 'Shassi yo‘qligida LD19 skanlaridan ICP orqali (yoki g‘ildirak enkoderlaridan) odom → base_link harakatini hisoblaydi.',
+          subs: '/scan',
+          pubs: '/odom, TF (odom → base_link)',
+          payload: () => ({
+            pose: { x: Number(state.robot.x.toFixed(3)), y: Number(state.robot.y.toFixed(3)), yaw_rad: Number(state.robot.yaw.toFixed(3)) },
+            twist: { linear_x: Number(state.robot.v.toFixed(3)), angular_z: Number(state.robot.w.toFixed(3)) },
+          }),
+        },
+        slam: {
+          title: 'slam_toolbox (online_async)',
+          qos: 'QoS: Transient Local',
+          desc: '2D Occupancy Grid (/map) xaritasini quradi va Loop Closure orqali map → odom xatosini tuzatadi.',
+          subs: '/scan, /odom, /tf',
+          pubs: '/map (OccupancyGrid), TF (map → odom)',
+          payload: () => ({
+            resolution_m: RES,
+            width: GRID_W,
+            height: GRID_H,
+            mode: 'mapping',
+            loop_closure: true,
+          }),
+        },
+        rtabmap: {
+          title: 'rtabmap_slam (3D VSLAM)',
+          qos: 'QoS: Reliable',
+          desc: 'HP60C RGB-D + LD19 ni birlashtirib rangli 3D nuqtalar buluti (MapCloud) va rtabmap.db bazasini yaratadi.',
+          subs: '/camera/depth, /camera/color, /scan, /odom',
+          pubs: '/rtabmap/cloud_map, /rtabmap/mapGraph',
+          payload: () => ({
+            memory_mode: 'STM + LTM Loop Closure',
+            force_3dof: true,
+            database: '~/.ros/rtabmap.db',
+          }),
+        },
+        nav2: {
+          title: 'nav2_stack (Planner + Controller)',
+          qos: 'QoS: Reliable',
+          desc: 'Global va Local Costmap asosida A*/NavFn yo‘lini tuzadi; dinamik to‘siq chiqsa marshrutni qayta hisoblab /cmd_vel beradi.',
+          subs: '/map, /scan, /camera/depth, /goal_pose',
+          pubs: '/plan, /local_costmap, /cmd_vel',
+          payload: () => ({
+            active_mode: state.mode,
+            status: state.statusText,
+            replan_count: state.replanCount,
+            cmd_vel: { linear_x: Number(state.robot.v.toFixed(2)), angular_z: Number(state.robot.w.toFixed(2)) },
+          }),
+        },
+        foxglove_bridge: {
+          title: 'foxglove_bridge (WebSocket)',
+          qos: 'Port: 8765 (TCP)',
+          desc: 'ROS 2 topiclarini siqilgan WebSocket oqimi orqali Windows PC brauzeridagi Foxglove Studio ga uzatadi.',
+          subs: 'Barcha faol ROS 2 topiclar',
+          pubs: 'ws://<PI_IP>:8765',
+          payload: () => ({ listen: '0.0.0.0:8765', ros_domain_id: 0, rmw: 'rmw_cyclonedds_cpp' }),
+        },
+        motor_mcu: {
+          title: 'ESP32 / micro-ROS (Keyingi qadam)',
+          qos: 'UART / Wi-Fi',
+          desc: 'Shassi qo‘shilganda /cmd_vel ni PWM motor tezligiga aylantiradi va enkoderlardan /odom yuboradi.',
+          subs: '/cmd_vel',
+          pubs: '/wheel_odom, /imu/data',
+          payload: () => ({ target_v: Number(state.robot.v.toFixed(2)), target_w: Number(state.robot.w.toFixed(2)), status: 'Simulyatsiya' }),
+        },
+        pc_viz: {
+          title: 'Windows PC: Foxglove / RViz2',
+          qos: 'Host Viewer',
+          desc: 'RPi 4 CPU sini tejash uchun barcha og‘ir 2D/3D vizualizatsiya va 2D Goal Pose boshqaruvi PC da bajariladi.',
+          subs: '/map, /scan, /plan, /tf',
+          pubs: '/goal_pose, /clicked_point',
+          payload: () => ({
+            active_goal: state.goals[0] ? { x: Number(state.goals[0].x.toFixed(2)), y: Number(state.goals[0].y.toFixed(2)) } : null,
+            waypoints_queued: state.goals.length,
+          }),
+        },
+      };
+
+      function updateRosInspector() {
+        const info = NODE_INFO[state.selectedNode];
+        if (!info) return;
+        document.getElementById('nodeTitle').textContent = info.title;
+        document.getElementById('nodeQos').textContent = info.qos;
+        document.getElementById('nodeDesc').textContent = info.desc;
+        document.getElementById('nodeSubs').textContent = info.subs;
+        document.getElementById('nodePubs').textContent = info.pubs;
+        document.getElementById('nodePayload').textContent = JSON.stringify(info.payload(), null, 2);
+
+        const tfBox = document.getElementById('tfTreeBox');
+        const yawDeg = ((state.robot.yaw * 180) / Math.PI).toFixed(1);
+        tfBox.innerHTML =
+          `<div><span class="text-[var(--success)]">map</span> ──► <span class="text-[var(--primary)]">odom</span>  [x: 0.00, y: 0.00, yaw: 0.0°] (slam_toolbox)</div>` +
+          `<div style="padding-left:16px">└─► <span class="text-[var(--primary)]">odom</span> ──► <span class="text-[var(--warning)]">base_link</span>  [x: ${state.robot.x.toFixed(2)}, y: ${state.robot.y.toFixed(2)}, yaw: ${yawDeg}°]</div>` +
+          `<div style="padding-left:32px">├─► base_laser  [x: 0.00, y: 0.00, z: 0.05] (LD19)</div>` +
+          `<div style="padding-left:32px">└─► hp60c_link  [x: 0.12, y: 0.00, z: 0.10] (Nuwa-HP60C)</div>`;
+      }
+
+      const HW_MODULES = [
+        { id: 'ld19', name: 'LD19 LiDAR Drayver', cpu: 5, ram: 45 },
+        { id: 'icp', name: 'icp_odometry (LiDAR odom)', cpu: 14, ram: 160 },
+        { id: 'slam', name: 'slam_toolbox (2D xarita)', cpu: 16, ram: 240 },
+        { id: 'hp60c', name: 'HP60C Depth Drayver', cpu: 18, ram: 180 },
+        { id: 'rtabmap', name: 'RTAB-Map 3D VSLAM', cpu: 36, ram: 780 },
+        { id: 'nav2', name: 'Nav2 Avtonom Navigatsiya', cpu: 20, ram: 320 },
+        { id: 'foxglove', name: 'foxglove_bridge (WebSocket)', cpu: 8, ram: 90 },
+        { id: 'rviz_local', name: 'Lokal RViz2 (Pi 4 da)', cpu: 45, ram: 680 },
+      ];
+
+      function renderLoadCalculator() {
+        const container = document.getElementById('loadToggles');
+        container.innerHTML = '';
+        let cpu = 6;
+        let ram = 420;
+        HW_MODULES.forEach((m) => {
+          const on = !!state.hwModules[m.id];
+          if (on) { cpu += m.cpu; ram += m.ram; }
+          const label = document.createElement('label');
+          label.className = 'flex items-center justify-between gap-2 bg-[var(--content)] border border-[var(--card-border)] rounded-lg p-2 cursor-pointer';
+          label.innerHTML = `
+            <span class="flex items-center gap-2 text-[var(--foreground)]">
+              <input type="checkbox" ${on ? 'checked' : ''} data-hw="${m.id}" class="accent-[var(--primary)]" />
+              ${m.name}
+            </span>
+            <span class="font-mono text-[var(--muted-foreground)]">+${m.cpu}% / ${m.ram}M</span>
+          `;
+          container.appendChild(label);
+        });
+
+        container.querySelectorAll('input[data-hw]').forEach((inp) => {
+          inp.addEventListener('change', (e) => {
+            state.hwModules[e.target.dataset.hw] = e.target.checked;
+            renderLoadCalculator();
+          });
+        });
+
+        const cpuPct = clamp(cpu, 0, 100);
+        const ramPct = clamp(Math.round((ram / 8192) * 100), 0, 100);
+        document.getElementById('cpuReadout').textContent = `${cpu}% (maks 100%)`;
+        document.getElementById('ramReadout').textContent = `${ram} MB / 8192 MB (${ramPct}%)`;
+
+        const cpuBar = document.getElementById('cpuBar');
+        cpuBar.style.width = `${cpuPct}%`;
+        cpuBar.style.backgroundColor = cpu > 85 ? 'var(--error)' : cpu > 65 ? 'var(--warning)' : 'var(--success)';
+        const ramBar = document.getElementById('ramBar');
+        ramBar.style.width = `${ramPct}%`;
+        ramBar.style.backgroundColor = 'var(--primary)';
+
+        const advice = document.getElementById('loadAdvice');
+        if (state.hwModules.rviz_local) {
+          advice.textContent = 'Ogohlantirish: Raspberry Pi 4 da lokal RViz2 ishlatish CPU ni qizdiradi. RViz2/Foxglove ni Windows PC da ochish tavsiya etiladi.';
+        } else if (cpu > 80) {
+          advice.textContent = 'Yuqori CPU yuklamasi: 2D slam_toolbox va 3D RTAB-Map ni bir vaqtda yoqmang, birini tanlang; 8GB RAM bemalol yetadi.';
+        } else {
+          advice.textContent = 'Optimal konfiguratsiya: Raspberry Pi 4 (8GB) ushbu yuklamani qizimasdan, real vaqtda bemalol ko‘taradi.';
+        }
+      }
+
+      document.querySelectorAll('.tab-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const target = btn.dataset.tab;
+          ['sim', 'ros', 'hw'].forEach((t) => {
+            document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== target);
+          });
+          document.querySelectorAll('.tab-btn').forEach((b) => {
+            const active = b.dataset.tab === target;
+            b.className = 'tab-btn text-xs font-medium px-3 py-1.5 rounded-lg border transition ' + (
+              active ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]'
+                     : 'border-[var(--border)] bg-[var(--content)] text-[var(--foreground)]'
+            );
+          });
+        });
+      });
+
+      document.querySelectorAll('.mode-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.mode = btn.dataset.mode;
+          state.path = [];
+          document.querySelectorAll('.mode-btn').forEach((b) => {
+            const active = b.dataset.mode === state.mode;
+            b.className = 'mode-btn text-xs font-medium px-2.5 py-1 rounded-lg border ' + (
+              active ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]'
+                     : 'border-[var(--border)] bg-[var(--content)] text-[var(--foreground)]'
+            );
+          });
+          document.getElementById('arenaHint').textContent =
+            state.mode === 'AMR' ? 'Maqsad belgilash yoki to‘siq qo‘yish uchun xaritaga bosing' :
+            state.mode === 'AGV' ? 'AGV belgilangan sariq chiziq bo‘ylab yuradi — yo‘liga to‘siq qo‘yib sinang' :
+            'Klaviatura (W/A/S/D) yoki Teleop tugmalari bilan boshqaring';
+        });
+      });
+
+      document.querySelectorAll('.tool-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.tool = btn.dataset.tool;
+          document.querySelectorAll('.tool-btn').forEach((b) => {
+            const active = b.dataset.tool === state.tool;
+            b.className = 'tool-btn text-xs font-medium px-2.5 py-1 rounded-lg border ' + (
+              active ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]'
+                     : 'border-[var(--border)] bg-[var(--content)] text-[var(--foreground)]'
+            );
+          });
+        });
+      });
+
+      document.getElementById('chkMultiGoal').addEventListener('change', (e) => {
+        state.multiGoal = e.target.checked;
+      });
+
+      ['World', 'Slam', 'Costmap', 'Ld19', 'Hp60c', 'Path'].forEach((name) => {
+        const key = name.toLowerCase();
+        document.getElementById(`lyr${name}`).addEventListener('change', (e) => {
+          state.layers[key] = e.target.checked;
+        });
+      });
+
+      document.getElementById('btnPause').addEventListener('click', (e) => {
+        state.paused = !state.paused;
+        e.target.textContent = state.paused ? 'Davom ettirish' : 'Pauza';
+      });
+
+      document.getElementById('btnPerson').addEventListener('click', (e) => {
+        state.personActive = !state.personActive;
+        e.target.textContent = `Odam harakati: ${state.personActive ? 'YOQILGAN' : 'O‘CHIQ'}`;
+      });
+
+      document.getElementById('btnClearMap').addEventListener('click', () => {
+        state.slamLogOdds.fill(0);
+        state.path = [];
+      });
+
+      document.getElementById('btnResetWorld').addEventListener('click', () => {
+        state.robot.x = 1.35; state.robot.y = 3.5; state.robot.yaw = 0;
+        state.slamLogOdds.fill(0);
+        state.goals = [{ x: 8.4, y: 3.1 }];
+        state.path = [];
+        state.replanCount = 0;
+        state.dynObstacles = [
+          { x: 4.85, y: 3.35, r: 0.28, type: 'high' },
+          { x: 5.45, y: 2.65, r: 0.24, type: 'low' },
+        ];
+      });
+
+      document.getElementById('btnExportMap').addEventListener('click', () => {
+        const exp = document.createElement('canvas');
+        exp.width = GRID_W * 4; exp.height = GRID_H * 4;
+        const ectx = exp.getContext('2d');
+        for (let gy = 0; gy < GRID_H; gy++) {
+          for (let gx = 0; gx < GRID_W; gx++) {
+            const lo = state.slamLogOdds[gy * GRID_W + gx];
+            ectx.fillStyle = lo > 20 ? '#000000' : lo < -15 ? '#ffffff' : '#808080';
+            ectx.fillRect(gx * 4, gy * 4, 4, 4);
+          }
+        }
+        const a = document.createElement('a');
+        a.download = 'slam_map.png';
+        a.href = exp.toDataURL('image/png');
+        a.click();
+      });
+
+      arenaCanvas.addEventListener('click', (e) => {
+        const rect = arenaCanvas.getBoundingClientRect();
+        const wx = ((e.clientX - rect.left) / rect.width) * WORLD_W;
+        const wy = ((e.clientY - rect.top) / rect.height) * WORLD_H;
+
+        if (state.tool === 'goal') {
+          if (pointHitsObstacle(wx, wy, false) === 'wall') return;
+          if (state.multiGoal) state.goals.push({ x: wx, y: wy });
+          else state.goals = [{ x: wx, y: wy }];
+          state.path = [];
+          if (state.mode !== 'AMR') document.querySelector('[data-mode="AMR"]').click();
+        } else if (state.tool === 'high' || state.tool === 'low') {
+          if (pointHitsObstacle(wx, wy, false) !== 'wall') {
+            state.dynObstacles.push({ x: wx, y: wy, r: state.tool === 'low' ? 0.24 : 0.28, type: state.tool });
+          }
+        } else if (state.tool === 'erase') {
+          state.dynObstacles = state.dynObstacles.filter((o) => Math.hypot(o.x - wx, o.y - wy) > o.r + 0.25);
+        }
+      });
+
+      window.addEventListener('keydown', (e) => {
+        const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+        if (['w', 'a', 's', 'd', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(k)) {
+          state.keys[k] = true;
+        }
+      });
+      window.addEventListener('keyup', (e) => {
+        const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+        state.keys[k] = false;
+      });
+      document.querySelectorAll('.teleop-btn').forEach((btn) => {
+        const k = btn.dataset.key;
+        const press = () => {
+          if (state.mode !== 'TELEOP') document.querySelector('[data-mode="TELEOP"]').click();
+          state.keys[k] = true;
+        };
+        const release = () => { state.keys[k] = false; };
+        btn.addEventListener('mousedown', press);
+        btn.addEventListener('mouseup', release);
+        btn.addEventListener('mouseleave', release);
+        btn.addEventListener('touchstart', (e) => { e.preventDefault(); press(); });
+        btn.addEventListener('touchend', release);
+      });
+
+      document.querySelectorAll('.ros-node').forEach((g) => {
+        g.addEventListener('click', () => {
+          state.selectedNode = g.dataset.node;
+          document.querySelectorAll('.ros-node rect').forEach((r) => {
+            r.setAttribute('stroke', 'var(--border)');
+            r.setAttribute('stroke-width', '1.5');
+          });
+          const r = g.querySelector('rect');
+          r.setAttribute('stroke', 'var(--primary)');
+          r.setAttribute('stroke-width', '2.2');
+          updateRosInspector();
+        });
+      });
+
+      function drawAll() {
+        drawArena();
+        drawRadar();
+        drawDepthStrip();
+        updateTelemetryUI();
+        updateRosInspector();
+      }
+
+      window.addEventListener('themechange', drawAll);
+
+      renderLoadCalculator();
+      let lastTs = performance.now();
+      function loop(now) {
+        const dt = Math.min((now - lastTs) / 1000, 0.06);
+        lastTs = now;
+        stepSimulation(dt);
+        drawAll();
+        requestAnimationFrame(loop);
+      }
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

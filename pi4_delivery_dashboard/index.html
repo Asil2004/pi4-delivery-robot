@@ -1,0 +1,2175 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pi 4 Robot — To'siqni Aniqlash + QR + Boshqaruv Paneli</title>
+<style>
+  :root {
+    --bg: #080d14;
+    --panel: #101824;
+    --card: #162233;
+    --card-2: #111b2a;
+    --border: #24354c;
+    --text: #eaf1f9;
+    --muted: #8fa3bd;
+    --accent: #38bdf8;
+    --green: #22c55e;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --cyan: #22d3ee;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at top left, #12243b 0%, var(--bg) 52%);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    min-height: 100vh;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 16px;
+    background: rgba(11, 18, 28, 0.94);
+    border-bottom: 1px solid var(--border);
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    backdrop-filter: blur(10px);
+  }
+  .brand { display: flex; align-items: baseline; gap: 9px; font-weight: 800; font-size: 16px; letter-spacing: 0.2px; }
+  .brand small { color: var(--muted); font-weight: 500; font-size: 11.5px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    background: var(--card);
+    border: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  .pill.temp-ok { border-color: rgba(34, 197, 94, 0.55); background: rgba(20, 83, 45, 0.35); color: #dcfce7; }
+  .pill.temp-warn { border-color: rgba(245, 158, 11, 0.75); background: rgba(120, 53, 15, 0.45); color: #fef3c7; }
+  .pill.temp-bad {
+    border-color: var(--red);
+    background: rgba(127, 29, 29, 0.7);
+    color: #fee2e2;
+    animation: pulse-red 1.2s infinite alternate;
+  }
+  @keyframes pulse-red {
+    from { box-shadow: 0 0 0 rgba(239, 68, 68, 0.15); }
+    to { box-shadow: 0 0 12px rgba(239, 68, 68, 0.75); }
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
+  .dot.ok { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .dot.warn { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
+  .dot.bad { background: var(--red); box-shadow: 0 0 8px var(--red); }
+
+  .estop {
+    background: linear-gradient(135deg, #dc2626, #991b1b);
+    color: #fff;
+    border: 1px solid #f87171;
+    border-radius: 10px;
+    padding: 8px 15px;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.3px;
+    cursor: pointer;
+    box-shadow: 0 4px 14px rgba(239, 68, 68, 0.32);
+    white-space: nowrap;
+  }
+  .estop:active { transform: scale(0.97); }
+
+  main {
+    display: grid;
+    grid-template-columns: 1.42fr 1fr;
+    gap: 13px;
+    padding: 13px 16px 22px;
+    max-width: 1580px;
+    margin: 0 auto;
+    align-items: start;
+  }
+  @media (max-width: 1020px) {
+    main { grid-template-columns: 1fr; padding: 10px; }
+  }
+
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+  .section-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: var(--muted);
+  }
+  .tabs { display: flex; flex-wrap: wrap; gap: 5px; }
+  .btn {
+    background: var(--card);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: 0.12s ease;
+    user-select: none;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+  }
+  .btn:hover { border-color: var(--accent); }
+  .btn:active, .btn.pressed { transform: scale(0.96); border-color: var(--accent); background: #0c4a6e; }
+  .btn.active { background: #0c4a6e; border-color: var(--accent); color: #e0f2fe; }
+  .btn.green { background: #14532d; border-color: var(--green); color: #dcfce7; }
+  .btn.red { background: #7f1d1d; border-color: var(--red); color: #fee2e2; }
+  .btn.amber { background: #78350f; border-color: var(--amber); color: #fef3c7; }
+  .btn.sm { padding: 4px 8px; font-size: 11.5px; }
+
+  .video-grid { display: grid; grid-template-columns: 1fr; gap: 9px; }
+  .video-grid.split { grid-template-columns: 1fr 1fr; }
+  @media (max-width: 720px) { .video-grid.split { grid-template-columns: 1fr; } }
+
+  .cam-box {
+    position: relative;
+    background: #060a10;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    aspect-ratio: 4 / 3;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .cam-box.wide { aspect-ratio: 16 / 9; }
+  .cam-box.clickable img { cursor: crosshair; }
+  .cam-box img, .cam-box video { width: 100%; height: 100%; object-fit: contain; display: none; }
+  .cam-box.live img { display: block; }
+  .cam-box.live-video img { display: none; }
+  .cam-box.live-video video { display: block; }
+  .cam-offline { text-align: center; padding: 18px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+  .cam-box.live .cam-offline, .cam-box.live-video .cam-offline { display: none; }
+  .cam-badge {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    background: rgba(6, 10, 16, 0.84);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 3px 8px;
+    font-size: 11px;
+    font-weight: 700;
+    z-index: 3;
+    pointer-events: none;
+  }
+  .crosshair {
+    position: absolute;
+    width: 18px;
+    height: 18px;
+    margin-left: -9px;
+    margin-top: -9px;
+    border: 2px solid var(--accent);
+    border-radius: 50%;
+    box-shadow: 0 0 8px rgba(56, 189, 248, 0.9);
+    pointer-events: none;
+    display: none;
+    z-index: 4;
+  }
+  .crosshair::after {
+    content: "";
+    position: absolute;
+    left: 50%; top: 50%;
+    width: 4px; height: 4px;
+    margin: -2px 0 0 -2px;
+    border-radius: 50%;
+    background: #fff;
+  }
+  .qr-svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 4;
+  }
+
+  /* 5-Sector Obstacle Strip */
+  .sector-strip {
+    background: var(--card-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 9px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .sector-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .sectors {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 7px;
+  }
+  .sec {
+    background: #091019;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px;
+    text-align: center;
+    font-size: 11.5px;
+  }
+  .sec .bar-bg {
+    height: 44px;
+    background: #172334;
+    border-radius: 5px;
+    position: relative;
+    overflow: hidden;
+    margin-bottom: 4px;
+  }
+  .sec .bar-fill {
+    position: absolute;
+    bottom: 0; left: 0; right: 0;
+    height: 100%;
+    background: var(--green);
+    transition: height 0.14s ease, background 0.14s ease;
+  }
+  .sec strong { font-size: 12.5px; }
+
+  .hud-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 7px; }
+  @media (max-width: 680px) { .hud-row { grid-template-columns: repeat(2, 1fr); } }
+  .metric { background: var(--card); border: 1px solid var(--border); border-radius: 9px; padding: 7px 9px; }
+  .metric .k { font-size: 10.5px; color: var(--muted); }
+  .metric .v { font-size: 14.5px; font-weight: 800; margin-top: 2px; }
+
+  .probe-bar, .nav-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background: #0d1623;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 7px 11px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .probe-bar strong { color: var(--accent); }
+  .nav-strip { background: #0f1c2e; border-color: #1f3c5e; color: var(--text); }
+  .tag-list { display: flex; flex-wrap: wrap; gap: 5px; }
+  .tag-chip {
+    background: #164e63;
+    border: 1px solid #22d3ee;
+    color: #cffafe;
+    border-radius: 6px;
+    padding: 2px 7px;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .tag-chip.qr { background: #14532d; border-color: #4ade80; color: #dcfce7; }
+
+  .warn-banner {
+    display: none;
+    background: rgba(120, 53, 15, 0.55);
+    border: 1px solid var(--amber);
+    color: #fef3c7;
+    border-radius: 9px;
+    padding: 8px 11px;
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .warn-banner.danger {
+    background: rgba(127, 29, 29, 0.72);
+    border-color: var(--red);
+    color: #fee2e2;
+  }
+
+  /* Right Control Deck */
+  .mode-bar {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 7px;
+  }
+  .mode-bar .btn { padding: 9px 8px; font-size: 12.5px; font-weight: 800; }
+
+  .deck-tabs {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 5px;
+    background: #0a111b;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 4px;
+  }
+  .deck-tab {
+    background: transparent;
+    color: var(--muted);
+    border: 0;
+    border-radius: 7px;
+    padding: 8px 6px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: 0.14s ease;
+  }
+  .deck-tab.active {
+    background: #0c4a6e;
+    color: #e0f2fe;
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  .tab-pane { display: none; flex-direction: column; gap: 10px; }
+  .tab-pane.active { display: flex; }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 11px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+  .row.between { justify-content: space-between; }
+
+  input[type="range"] { accent-color: var(--accent); cursor: pointer; width: 100%; }
+  input[type="text"], input[type="number"], select {
+    background: #0b121c;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 6px 8px;
+    font-size: 12.5px;
+    width: 100%;
+  }
+  label.fld { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); flex: 1; min-width: 84px; }
+  .sl-row { display: flex; flex-direction: column; gap: 3px; }
+  .sl-row label { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); }
+  .sl-row label strong { color: var(--text); }
+
+  .switch { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
+
+  .dpad {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    grid-template-rows: repeat(3, 52px);
+    gap: 7px;
+    max-width: 280px;
+    width: 100%;
+    margin: 2px auto;
+  }
+  .dpad .btn { font-size: 13.5px; font-weight: 800; touch-action: none; }
+
+  .state-pill {
+    display: inline-block;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 800;
+    background: #1e293b;
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  .state-pill.active { background: #0c4a6e; border-color: var(--accent); color: #e0f2fe; }
+  .state-pill.ok { background: #14532d; border-color: var(--green); color: #dcfce7; }
+  .state-pill.warn { background: #78350f; border-color: var(--amber); color: #fef3c7; }
+  .state-pill.bad { background: #7f1d1d; border-color: var(--red); color: #fee2e2; }
+
+  .station-btn-group {
+    display: inline-flex;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    background: #0f1826;
+  }
+  .station-btn-group button {
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    padding: 6px 9px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .station-btn-group button:hover { background: #1e3a5f; }
+  .station-btn-group button.go-now { border-left: 1px solid var(--border); color: #4ade80; padding: 6px 8px; }
+  .route-box {
+    background: #0b121c;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 10px;
+    font-size: 12px;
+    min-height: 32px;
+  }
+  .st-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    padding: 5px 8px;
+    background: #0c1420;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+  }
+
+  /* QR Generator */
+  .qr-gen-layout {
+    display: grid;
+    grid-template-columns: 168px 1fr;
+    gap: 11px;
+    align-items: start;
+  }
+  @media (max-width: 520px) {
+    .qr-gen-layout { grid-template-columns: 1fr; }
+  }
+  .qr-preview-box {
+    background: #fff;
+    border-radius: 10px;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 168px;
+    border: 2px solid var(--border);
+  }
+  .qr-preview-box img { width: 150px; height: 150px; display: block; object-fit: contain; image-rendering: pixelated; }
+  .qr-preview-box span { color: #0f172a; font-size: 11px; font-weight: 700; margin-top: 4px; text-align: center; word-break: break-all; }
+
+  .log {
+    background: #070b11;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 10px;
+    font-family: Consolas, monospace;
+    font-size: 11px;
+    color: #9fb3c8;
+    height: 105px;
+    overflow-y: auto;
+    line-height: 1.45;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span>Pi 4 Delivery Robot</span>
+    <small id="brandSub">LD19 360° + HP60C 3D + 4K QR</small>
+  </div>
+  <div class="pills">
+    <span id="pillTemp" class="pill temp-ok" title="Raspberry Pi harorati va CPU yuklamasi">
+      <span id="dotTemp" class="dot ok"></span>
+      <span id="lblTemp">Pi: --°C</span>
+    </span>
+    <span id="pillLidar" class="pill"><span id="dotLidar" class="dot"></span><span id="lblLidar">LD19: ...</span></span>
+    <span class="pill"><span id="dot4k" class="dot"></span><span id="lbl4k">4K: ...</span></span>
+    <span class="pill"><span id="dotDepth" class="dot"></span><span id="lblDepth">HP60C: ...</span></span>
+    <span class="pill"><span id="dotEsp" class="dot"></span><span id="lblEsp">ESP32: ...</span></span>
+    <span class="pill"><span id="dotGuard" class="dot"></span><span id="lblGuard">Himoya: ...</span></span>
+  </div>
+  <button class="estop" onclick="emergencyStop()">TO'XTASH (SPACE)</button>
+</header>
+
+<main>
+  <!-- CHAP PANEL: KAMERA & 5-ZONA TO'SIQ -->
+  <section class="panel">
+    <div class="section-title">
+      <span>Kameralar va To'siqni Aniqlash</span>
+      <div class="tabs">
+        <button class="btn active" data-view="slam" onclick="setView('slam', this)">SLAM Xarita (2D+3D)</button>
+        <button class="btn" data-view="slam3d" onclick="setView('slam3d', this)">3D Xarita (HP60C)</button>
+        <button class="btn" data-view="lidar" onclick="setView('lidar', this)">360° LiDAR</button>
+        <button class="btn hp-only" data-view="vision" onclick="setView('vision', this)">To'siq (HP60C)</button>
+        <button class="btn hp-only" data-view="overlay" onclick="setView('overlay', this)">HP60C AR</button>
+        <button class="btn" data-view="cam4k" onclick="setView('cam4k', this)">4K &amp; QR</button>
+        <button class="btn hp-only" data-view="depth" onclick="setView('depth', this)">Chuqurlik</button>
+        <button class="btn" data-view="split" onclick="setView('split', this)">Yonma-yon</button>
+        <button class="btn sm" onclick="refreshAll()" title="Qayta ulash">↻</button>
+      </div>
+    </div>
+
+    <div id="videoGrid" class="video-grid">
+      <div id="camBox1" class="cam-box">
+        <span id="camBadge1" class="cam-badge">360° LiDAR Xarita</span>
+        <img id="img1" alt="Asosiy kamera">
+        <video id="vid1" autoplay muted playsinline></video>
+        <svg id="qrSvg1" class="qr-svg" viewBox="0 0 1000 1000" preserveAspectRatio="none"></svg>
+        <div id="cross1" class="crosshair"></div>
+        <div class="cam-offline">
+          <strong>Oqim kutilmoqda</strong><br>
+          <span id="cam1OffMsg">Ulanish tekshirilmoqda...</span>
+        </div>
+      </div>
+      <div id="camBox2" class="cam-box clickable" style="display:none">
+        <span id="camBadge2" class="cam-badge">360° LiDAR Xarita</span>
+        <img id="img2" alt="Ikkinchi oqim">
+        <div id="cross2" class="crosshair"></div>
+        <div class="cam-offline"><span id="cam2OffMsg">LD19 LiDAR kutilmoqda...</span></div>
+      </div>
+    </div>
+
+    <!-- 4-TOMON LD19 LIDAR MASOFA STRIP -->
+    <div id="lidarStrip" class="sector-strip">
+      <div class="sector-head">
+        <div class="row" style="gap:8px">
+          <strong>LD19 360° Masofa:</strong>
+          <span id="lidActionPill" class="state-pill">KUTILMOQDA</span>
+          <span id="lidMeta" style="font-size:11.5px;color:var(--muted)">-- Hz · -- nuqta</span>
+        </div>
+        <span id="lidPortLbl" style="font-size:11px;color:var(--muted)">--</span>
+      </div>
+      <div class="sectors" style="grid-template-columns:repeat(4,1fr)">
+        <div class="sec"><div class="bar-bg"><div class="bar-fill" id="lbF"></div></div>Old (0°): <strong id="lvF">--</strong> m</div>
+        <div class="sec"><div class="bar-bg"><div class="bar-fill" id="lbR"></div></div>O'ng (+90°): <strong id="lvR">--</strong> m</div>
+        <div class="sec"><div class="bar-bg"><div class="bar-fill" id="lbB"></div></div>Orqa (180°): <strong id="lvB">--</strong> m</div>
+        <div class="sec"><div class="bar-bg"><div class="bar-fill" id="lbL"></div></div>Chap (-90°): <strong id="lvL">--</strong> m</div>
+      </div>
+    </div>
+
+    <div id="lidarWarnBanner" class="warn-banner">
+      <strong>LD19 LiDAR ulanmagan:</strong> <span id="lidarWarnMsg">--</span>
+    </div>
+
+    <!-- 5-ZONA TO'SIQ INDIKATORI (HP60C) -->
+    <div id="rgbStrip" class="sector-strip hp-only">
+      <div class="sector-head">
+        <div class="row" style="gap:8px">
+          <strong>RGB 5-Zona To'siq:</strong>
+          <span id="visActionPill" class="state-pill">KUTILMOQDA</span>
+          <span id="visMeta" style="font-size:11.5px;color:var(--muted)">-- ms · -- FPS</span>
+        </div>
+        <button class="btn sm active" onclick="visionCalibrate()">Polni kalibrlash</button>
+      </div>
+      <div class="sectors">
+        <div class="sec"><div class="bar-bg"><div class="bar-fill" id="sb0"></div></div>L2: <strong id="sp0">--</strong>%</div>
+        <div class="sec"><div class="bar-bg"><div class="bar-fill" id="sb1"></div></div>L1: <strong id="sp1">--</strong>%</div>
+        <div class="sec"><div class="bar-bg"><div class="bar-fill" id="sb2"></div></div>C: <strong id="sp2">--</strong>%</div>
+        <div class="sec"><div class="bar-bg"><div class="bar-fill" id="sb3"></div></div>R1: <strong id="sp3">--</strong>%</div>
+        <div class="sec"><div class="bar-bg"><div class="bar-fill" id="sb4"></div></div>R2: <strong id="sp4">--</strong>%</div>
+      </div>
+    </div>
+
+    <div class="hud-row">
+      <div class="metric"><div class="k">Old to'siq</div><div id="mFront" class="v">--</div></div>
+      <div class="metric"><div class="k" id="mSecondLbl">Orqa to'siq</div><div id="mCliff" class="v">--</div></div>
+      <div class="metric"><div class="k">Pi Harorat</div><div id="mTemp" class="v">--</div></div>
+      <div class="metric"><div class="k" id="mFpsLbl">LD19 Hz</div><div id="mDepthFps" class="v">--</div></div>
+      <div class="metric"><div class="k">4K FPS</div><div id="m4kFps" class="v">--</div></div>
+    </div>
+
+    <div class="probe-bar">
+      <span id="probeText">3D o'lchash: HP60C AR / Chuqurlik rasmida istalgan nuqtaga bosing</span>
+      <span id="probeMeta" style="font-size:11px;opacity:0.8">RAM: -- · Load: --</span>
+    </div>
+
+    <div id="calibBanner" class="warn-banner">
+      <strong>HP60C eslatma:</strong> Kamera polga kalibrovka qilinmagan yoki ko‘r zonada. <strong>Sozlamalar &amp; Ovoz</strong> bo‘limida <strong>“Poldan avtomatik o'lchash”</strong> tugmasini bosing.
+    </div>
+
+    <div class="nav-strip">
+      <div><strong>3D Tavsiya:</strong> <span id="navHint">--</span></div>
+      <div class="tag-list" id="tagList"><span style="color:var(--muted);font-size:11px">QR / AprilTag: yo'q</span></div>
+    </div>
+  </section>
+
+  <!-- O'NG PANEL: BOSHQARUV DECK (3 TAB) -->
+  <section class="panel">
+    <div class="section-title">
+      <span>Boshqaruv Paneli</span>
+      <span id="espPortBadge" style="font-size:11px;color:var(--muted)">--</span>
+    </div>
+
+    <!-- Always-visible Mode & Speed Bar -->
+    <div class="card" style="gap:8px">
+      <div class="mode-bar">
+        <button id="modeManual" class="btn active" onclick="setQuickMode('manual')">QO'LDA</button>
+        <button id="modeAuto" class="btn green" onclick="setQuickMode('auto')">AVTO</button>
+        <button id="modeStop" class="btn red" onclick="emergencyStop()">STOP</button>
+      </div>
+      <div class="sl-row">
+        <label>
+          <span>Tezlik (PWM): <strong id="spdVal">140</strong></span>
+          <span>Motor: <strong id="vMotors">L=0 R=0</strong> · Avto: <strong id="autoNavState">O'chiq</strong></span>
+        </label>
+        <input id="spdSlider" type="range" min="115" max="220" value="140"
+               oninput="document.getElementById('spdVal').textContent=this.value">
+      </div>
+      <div id="guardBlockBanner" class="warn-banner danger">
+        <strong>OLDINGA (W) BLOKLANGAN:</strong> <span id="guardBlockMsg">--</span>
+      </div>
+      <button id="btnResumePaused" class="btn green" style="display:none;width:100%;padding:9px;font-size:13px"
+              onclick="missionCmd({action:'resume'})">DAVOM ETISH</button>
+    </div>
+
+    <!-- 4 Deck Tabs -->
+    <div class="deck-tabs">
+      <button class="deck-tab active" data-tab="drive" onclick="setDeckTab('drive', this)">Boshqaruv</button>
+      <button class="deck-tab" data-tab="slam" onclick="setDeckTab('slam', this)">Xarita &amp; SLAM</button>
+      <button class="deck-tab" data-tab="qr" onclick="setDeckTab('qr', this)">QR Bekatlar</button>
+      <button class="deck-tab" data-tab="settings" onclick="setDeckTab('settings', this)">Sozlamalar</button>
+    </div>
+
+    <!-- TAB 1: BOSHQARUV & TO'SIQ -->
+    <div id="pane-drive" class="tab-pane active">
+      <div class="card">
+        <div class="dpad">
+          <button class="btn" data-dir="FL" title="Chapga egilib oldinga">↖</button>
+          <button class="btn" data-dir="F" title="Oldinga (W)">▲ W</button>
+          <button class="btn" data-dir="FR" title="O'ngga egilib oldinga">↗</button>
+          <button class="btn" data-dir="L" title="Chapga burilish (A)">↺ A</button>
+          <button class="btn red" onclick="stopDrive(true)">■ STOP</button>
+          <button class="btn" data-dir="R" title="O'ngga burilish (D)">↻ D</button>
+          <div></div>
+          <button class="btn" data-dir="B" title="Orqaga (S)">▼ S</button>
+          <div></div>
+        </div>
+        <div style="font-size:11px;color:var(--muted);text-align:center">
+          W/A/S/D yoki strelkalar · +/− tezlik · Space — to'xtash
+        </div>
+        <div class="row between" style="border-top:1px solid var(--border);padding-top:8px">
+          <label class="switch"><input id="chkGuard" type="checkbox" checked onchange="saveGuard()"><span id="lblGuardChk">3D + LiDAR Himoya</span></label>
+          <label class="switch hp-only"><input id="chkVisFuse" type="checkbox" checked onchange="visionPatch({fuse_nav:this.checked})"><span>RGB Avto-Fusion</span></label>
+          <label class="switch hp-only"><input id="chkVisGuard" type="checkbox" onchange="visionPatch({guard_manual:this.checked})"><span>RGB Qo'lda Himoya</span></label>
+          <label class="switch"><input id="chkStopOnQr" type="checkbox" checked onchange="setStopOnQr(this.checked)"><span>QR ko'rganda to'xtash</span></label>
+        </div>
+        <div id="guardText" style="font-size:11.5px;color:var(--muted)">Tayyor</div>
+      </div>
+
+      <div id="lidarCfgCard" class="card">
+        <div class="row between">
+          <strong style="font-size:13px">LD19 360° LiDAR Sozlamalari</strong>
+          <span id="lidCfgState" class="state-pill">AUTO</span>
+        </div>
+        <div class="row">
+          <span style="font-size:11.5px;color:var(--muted)">Tez burish:</span>
+          <button class="btn sm" onclick="setLidarOffset(0)">0°</button>
+          <button class="btn sm" onclick="setLidarOffset(90)">90°</button>
+          <button class="btn sm" onclick="setLidarOffset(180)">180°</button>
+          <button class="btn sm" onclick="setLidarOffset(270)">270°</button>
+        </div>
+        <div class="row" style="align-items:flex-end">
+          <label class="fld">Ofset (°)<input id="lidOffset" type="number" min="-180" max="360" step="1" value="0"></label>
+          <label class="fld">Maks masofa (m)<input id="lidMaxR" type="number" min="2" max="10" step="0.5" value="6"></label>
+          <label class="fld">Port<input id="lidPort" type="text" placeholder="auto"></label>
+          <button class="btn sm active" onclick="saveLidarCfg()">Saqlash</button>
+        </div>
+        <div style="font-size:11px;color:var(--muted)">
+          GPIO Pin 10 (<code>/dev/serial0</code>, 230400 baud) · Barcha to'siq va navigatsiya faqat LD19 dan olinadi.
+        </div>
+      </div>
+
+      <div class="card hp-only">
+        <div class="row between">
+          <strong style="font-size:13px">RGB To'siqni Aniqlash Sozlamalari</strong>
+          <label class="switch"><input id="chkVisEn" type="checkbox" checked onchange="visionPatch({enabled:this.checked})"><span>Yoqiq</span></label>
+        </div>
+        <div class="row">
+          <span class="state-pill ok" id="visSrcBadge">Manba: Faqat HP60C (RGB + 3D)</span>
+          <label class="switch" style="margin-left:auto"><input id="chkAutoHor" type="checkbox" checked onchange="visionPatch({auto_horizon:this.checked})"><span>Avto-Gorizont (3D)</span></label>
+          <button class="btn sm green" onclick="visionCalibrate()">Polni kalibrlash</button>
+        </div>
+        <div class="sl-row">
+          <label><span>Rang sezgirlik</span><strong id="vColorVal">105</strong></label>
+          <input id="slColor" type="range" min="40" max="220" step="5" value="105"
+                 oninput="document.getElementById('vColorVal').textContent=this.value"
+                 onchange="visionPatch({color_thresh:Number(this.value)})">
+        </div>
+        <div class="sl-row">
+          <label><span>Kontur (edge) sezgirlik</span><strong id="vEdgeVal">65</strong></label>
+          <input id="slEdge" type="range" min="20" max="150" step="5" value="65"
+                 oninput="document.getElementById('vEdgeVal').textContent=this.value"
+                 onchange="visionPatch({edge_thresh:Number(this.value)})">
+        </div>
+        <div class="sl-row">
+          <label><span>To'siq chegarasi (%)</span><strong id="vBlkVal">45</strong></label>
+          <input id="slBlk" type="range" min="20" max="70" step="2" value="45"
+                 oninput="document.getElementById('vBlkVal').textContent=this.value"
+                 onchange="visionPatch({block_pct:Number(this.value)})">
+        </div>
+        <div class="sl-row">
+          <label><span>Burilish kuchi (Kp)</span><strong id="vKpVal">1.65</strong></label>
+          <input id="slKp" type="range" min="0.5" max="3.0" step="0.05" value="1.65"
+                 oninput="document.getElementById('vKpVal').textContent=this.value"
+                 onchange="visionPatch({kp:Number(this.value)})">
+        </div>
+        <div class="sl-row">
+          <label><span>Gorizont balandligi (%)</span><strong id="vHorVal">45</strong></label>
+          <input id="slHor" type="range" min="35" max="80" step="1" value="45"
+                 oninput="document.getElementById('vHorVal').textContent=this.value"
+                 onchange="visionPatch({horizon_pct:Number(this.value)})">
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: XARITA & SLAM (2D LD19 + 3D HP60C, 50x50 sm) -->
+    <div id="pane-slam" class="tab-pane">
+      <div class="card">
+        <div class="row between">
+          <strong style="font-size:13px">2D (LD19) + 3D (HP60C) SLAM Xarita</strong>
+          <span id="slamModePill" class="state-pill">IDLE</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--muted)">
+          Pozitsiya: <strong id="slamPose" style="color:var(--text)">x=0.00 y=0.00 0°</strong> ·
+          Robot: <strong>50×50 sm</strong> ·
+          Katak: <strong id="slamCells">0/0</strong>
+        </div>
+        <div class="row">
+          <button class="btn green" style="flex:1" onclick="slamAction('start_mapping')">Xarita Yaratish</button>
+          <button class="btn active" style="flex:1" onclick="slamAction('stop_mapping')">Lokalizatsiya</button>
+        </div>
+        <div class="row">
+          <button class="btn active" style="flex:1" onclick="slamAction('relocalize')">Joyimni Top (360°)</button>
+          <button class="btn sm" onclick="slamAction('load')">Yuklash</button>
+          <label class="switch"><input id="chkEnrich3d" type="checkbox" onchange="slamAction('enrich_3d',{enabled:this.checked})"><span>HP60C 3D Boyitish</span></label>
+        </div>
+        <div class="row">
+          <button class="btn sm" style="flex:1" onclick="slamAction('save')">Saqlash</button>
+          <button class="btn sm red" style="flex:1" onclick="slamAction('clear')">Tozalash</button>
+          <button class="btn sm" onclick="setView('slam', document.querySelector('[data-view=slam]'))">Xaritani ochish</button>
+        </div>
+        <div class="row">
+          <button id="btnSlamErase" class="btn sm" onclick="toggleSlamErase()">O'chirgich</button>
+          <select id="eraseRad" style="width:74px" title="O'chirgich radiusi">
+            <option value="0.15">15 sm</option>
+            <option value="0.35" selected>35 sm</option>
+            <option value="0.60">60 sm</option>
+          </select>
+          <button class="btn sm" onclick="slamAction('clean_noise')">Avto-Tozalash</button>
+          <button id="btnSlamUndo" class="btn sm" onclick="slamAction('undo')">Ortga</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row between">
+          <strong style="font-size:13px">Tashish Nuqtalari (A* · 50×50 sm)</strong>
+          <span id="slamNavPill" class="state-pill">IDLE</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--muted)" id="slamNavHint">Xaritaga bosib nuqta qo'ying</div>
+        <button id="btnSlamConfirm" class="btn green" style="display:none;width:100%;padding:9px"
+                onclick="slamAction('confirm')">YUK OLINDI → KEYINGI NUQTAGA</button>
+        <div class="row" style="align-items:flex-end">
+          <label class="fld">Nuqta nomi<input id="wpName" type="text" placeholder="Bekat 1" maxlength="32"></label>
+          <button id="btnSlamPick" class="btn sm" onclick="toggleSlamPick()">Xaritaga bosib qo'yish</button>
+          <button class="btn sm active" onclick="addSlamPointRobot()">Hozirgi joy</button>
+        </div>
+        <div id="wpList" style="display:flex;flex-direction:column;gap:5px"></div>
+        <div class="row" style="align-items:flex-end">
+          <label class="fld">To'siq kutish → aylanib o'tish (s)
+            <input id="slamBypassWait" type="number" min="3" max="15" step="1" value="7"
+                   onchange="slamAction('config',{bypass_wait_s:Number(this.value||7)})">
+          </label>
+        </div>
+        <div class="route-box">Marshrut: <span id="slamRouteDisp" style="color:var(--muted)">Nuqtalarni tanlang...</span></div>
+        <div class="row">
+          <button class="btn green" style="flex:1" onclick="startSlamRoute()">Marshrutni Boshlash</button>
+          <button class="btn red" onclick="slamAction('stop_nav')">To'xtatish</button>
+          <button class="btn" onclick="slamRouteQueue=[];renderSlamRoute()">Tozalash</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: QR YETKAZISH & GENERATOR -->
+    <div id="pane-qr" class="tab-pane">
+      <div class="card">
+        <div class="row between">
+          <strong style="font-size:13px">QR Bekatlar va Yetkazib Berish (A → B)</strong>
+          <span id="missionStatePill" class="state-pill">KUTMOQDA</span>
+        </div>
+        <div style="font-size:12px;color:var(--muted)">
+          Nishon: <strong id="missionTarget" style="color:var(--text)">--</strong> ·
+          Jarayon: <strong id="missionProg">0/0</strong> ·
+          <span id="missionHint">Tayyor</span>
+        </div>
+        <button id="btnConfirmPickup" class="btn green" style="display:none;padding:10px;font-size:13px"
+                onclick="missionCmd({action:'confirm'})">YUK OLINDI → KEYINGI BEKATGA</button>
+        <div id="stationBtns" class="row"></div>
+        <div class="route-box">Marshrut: <span id="routeDisplay" style="color:var(--muted)">Bekatlarni tanlang...</span></div>
+        <div class="row" style="align-items:flex-end">
+          <label class="fld">Kutish (s)<input id="mDwell" type="number" min="0" max="120" step="1" value="8"></label>
+          <label class="fld">Yaqinlash (m)<input id="mApproach" type="number" min="0.4" max="1.5" step="0.05" value="0.65"></label>
+          <label class="fld">QR (sm)<input id="mQrCm" type="number" min="6" max="40" step="1" value="14"></label>
+          <button class="btn" onclick="saveMissionConfig()">Saqlash</button>
+        </div>
+        <div class="row between">
+          <label class="switch">
+            <input id="chkReturnBase" type="checkbox" onchange="saveMissionConfig()">
+            <span>Bazaga qaytish</span>
+          </label>
+          <div class="row">
+            <button class="btn green" onclick="startMission()">Boshlash</button>
+            <button class="btn amber" onclick="missionCmd({action:'pause'})">Pauza</button>
+            <button class="btn red" onclick="missionCmd({action:'stop'})">To'xtatish</button>
+            <button class="btn" onclick="clearRoute()">Tozalash</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- QR GENERATOR -->
+      <div class="card">
+        <div class="row between">
+          <strong style="font-size:13px">QR Kod Generatsiya</strong>
+          <a class="btn sm active" href="/api/qr/print" target="_blank">Barcha A4</a>
+        </div>
+        <div class="qr-gen-layout">
+          <div class="qr-preview-box">
+            <img id="qrPreviewImg" alt="QR preview">
+            <span id="qrPreviewCap">BEKAT_A</span>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:7px">
+            <label class="fld">Bekat ID / QR matn<input id="genText" type="text" value="BEKAT_A" maxlength="60" oninput="scheduleQrPreview()"></label>
+            <label class="fld">Bekat nomi<input id="genName" type="text" value="Bekat A" maxlength="40" oninput="updateQrPreviewCap()"></label>
+            <div class="row">
+              <label class="fld">Kutish (s)<input id="genDwell" type="number" min="0" max="120" value="8"></label>
+              <label class="fld">Chop o'lchami (sm)<input id="genCm" type="number" min="6" max="20" step="1" value="14"></label>
+            </div>
+            <div class="row">
+              <button class="btn green" style="flex:1" onclick="saveGeneratedStation()">Bekatga saqlash</button>
+              <button class="btn sm" onclick="downloadQr('svg')">SVG</button>
+              <button class="btn sm" onclick="downloadQr('png')">PNG</button>
+              <button class="btn sm active" onclick="printSingleQr()">Chop etish</button>
+            </div>
+          </div>
+        </div>
+        <div class="row between" style="margin-top:2px">
+          <span style="font-size:11.5px;color:var(--muted)">Saqlangan bekatlar (ko'rish uchun QR bosing):</span>
+          <button class="btn sm" onclick="stationCmd({action:'reset'})">Standart</button>
+        </div>
+        <div id="stationEditList" style="display:flex;flex-direction:column;gap:5px"></div>
+      </div>
+    </div>
+
+    <!-- TAB 3: SOZLAMALAR & OVOZ -->
+    <div id="pane-settings" class="tab-pane">
+      <div class="card">
+        <div class="row between">
+          <strong style="font-size:13px">O'zbekcha Gapirish (Pi Audio)</strong>
+          <button id="btnSpeech" class="btn sm" onclick="speechCmd({enabled: !speechOn})">Ovoz: ?</button>
+        </div>
+        <div class="row">
+          <input id="sayInput" type="text" placeholder="Robot aytishi uchun matn..." style="flex:1"
+                 onkeydown="if(event.key==='Enter')sendSay()">
+          <button class="btn active" onclick="sendSay()">Gapir</button>
+        </div>
+        <div class="row">
+          <button class="btn sm" onclick="speechCmd({say:'Salom!'})">Salom!</button>
+          <button class="btn sm" onclick="speechCmd({say:'Yo\'l bering, iltimos'})">Yo'l bering</button>
+          <button class="btn sm" onclick="speechCmd({say:'To\'xtadim'})">To'xtadim</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row between">
+          <strong style="font-size:13px">4K Kamera Sifati</strong>
+          <div class="row">
+            <button class="btn sm" data-preset="720p" onclick="set4kPreset('720p')">720p</button>
+            <button class="btn sm" data-preset="1080p" onclick="set4kPreset('1080p')">1080p</button>
+            <button class="btn sm" data-preset="4k" onclick="set4kPreset('4k')">4K</button>
+            <a class="btn sm green" href="/api/cam4k/snapshot.jpg" download="robot_4k.jpg">Rasm Olish</a>
+          </div>
+        </div>
+        <div id="cam4kInfo" style="font-size:11.5px;color:var(--muted)">--</div>
+      </div>
+
+      <div class="card">
+        <div class="row between">
+          <strong style="font-size:13px">HP60C 3D Aniqlik &amp; O'rnatilishi</strong>
+          <div class="row">
+            <button class="btn sm" data-dw="640" onclick="setDepthWidth(640)">640×480</button>
+            <button class="btn sm" data-dw="320" onclick="setDepthWidth(320)">320×240</button>
+          </div>
+        </div>
+        <div class="row" style="align-items:flex-end">
+          <label class="fld">Balandlik (sm)<input id="mntHeight" type="number" min="3" max="200" step="0.5"></label>
+          <label class="fld">Burchak (°)<input id="mntPitch" type="number" min="-60" max="45" step="0.5"></label>
+          <label class="fld">Og'ish (°)<input id="mntRoll" type="number" min="-30" max="30" step="0.5"></label>
+          <button class="btn sm" onclick="saveMount()">Saqlash</button>
+        </div>
+        <div class="row between">
+          <button class="btn sm active" style="flex:1" onclick="levelCamera(this)">POLDAN AVTOMATIK O'LCHASH</button>
+          <span id="mountMsg" style="font-size:11.5px;color:var(--muted)"></span>
+        </div>
+      </div>
+
+      <div class="card">
+        <strong style="font-size:13px">Motor kalibrovkasi (vaqt → masofa)</strong>
+        <div class="row">
+          <label class="fld">Yo'nalish
+            <select id="calDir" onchange="calDirChanged()">
+              <option value="oldinga">Oldinga</option>
+              <option value="orqaga">Orqaga</option>
+              <option value="chapga">Joyida chapga</option>
+              <option value="o'ngga">Joyida o'ngga</option>
+            </select>
+          </label>
+          <label class="fld">Chap<input id="calL" type="number" min="0" max="255" value="140"></label>
+          <label class="fld">O'ng<input id="calR" type="number" min="0" max="255" value="140"></label>
+          <label class="fld">Vaqt (s)<input id="calSec" type="number" min="0.1" max="15" step="0.1" value="2"></label>
+        </div>
+        <div class="row">
+          <button class="btn sm green" style="flex:1" onclick="calRun()">YURGIZ</button>
+          <button class="btn sm red" style="flex:1" onclick="calPost({action:'abort'})">TO'XTAT</button>
+        </div>
+        <div class="row" style="align-items:flex-end">
+          <label class="fld"><span>O'lchangan (<span id="calUnit">sm</span>)</span><input id="calMeas" type="number" step="0.1"></label>
+          <button class="btn sm" onclick="calRecord()">SAQLASH</button>
+        </div>
+        <div id="calState" style="font-size:11.5px;color:var(--muted)">--</div>
+      </div>
+
+      <div class="card">
+        <strong style="font-size:13px">Ulanish va 3D Himoya Sozlamalari</strong>
+        <div class="row">
+          <label class="fld">ESP32 Serial Port<input id="cfgSerial" type="text" placeholder="/dev/ttyUSB0"></label>
+          <label class="fld">To'xtash (m)<input id="cfgStopDist" type="number" min="0.10" step="0.05" value="0.15"></label>
+          <label class="fld">Sekin (m)<input id="cfgSlowDist" type="number" min="0.20" step="0.05" value="0.45"></label>
+        </div>
+        <div class="row">
+          <button class="btn sm active" onclick="saveConfig()">Saqlash</button>
+          <button class="btn sm" onclick="espCmd('PING')">ESP PING</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="logBox" class="log">Panel tayyor...</div>
+  </section>
+</main>
+
+<script>
+let currentView = "slam";
+let sensorMode = "hybrid";
+let lidarInit = false;
+let slamPickMode = false;
+let slamEraseMode = false;
+let slamErasingDrag = false;
+let lastEraseSent = 0;
+let slamCfgInit = false;
+let slamRouteQueue = [];
+let slamWpsCache = [];
+let lastSlamWpsSig = "";
+let lastCam4kReady = null;
+let lastDepthOk = null;
+let lastVisOk = null;
+let webrtcInfo = { enabled: false };
+let whepPc = null;
+let whepActive = false;
+let whepRetryAt = 0;
+let reconnectTimer1 = null;
+let reconnectTimer2 = null;
+let activeSlot1View = null;
+let activeSlot2View = null;
+let cfgInit = false;
+let mountInit = false;
+let missionInit = false;
+let visionInit = false;
+let speechOn = false;
+let autoNavOn = false;
+let routeQueue = [];
+let stationsCache = [];
+let lastStationsSig = "";
+let heldKeys = new Set();
+let activeDriveId = null;
+let driveTimer = null;
+let driveInFlight = false;
+let qrPreviewTimer = null;
+
+function appendLog(text) {
+  const box = document.getElementById("logBox");
+  const t = new Date().toTimeString().slice(0, 8);
+  box.textContent += "\n" + t + " " + text;
+  box.scrollTop = box.scrollHeight;
+}
+
+async function postJson(url, body) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  return r.json();
+}
+
+async function espCmd(cmd, drive) {
+  try {
+    const payload = drive ? { cmd, drive } : { cmd };
+    const res = await postJson("/api/esp/cmd", payload);
+    if (!res.ok && res.message) appendLog("ESP: " + res.message);
+  } catch (e) {
+    appendLog("Aloqa xatosi: " + e.message);
+  }
+}
+
+async function speechCmd(obj) {
+  const res = await postJson("/api/speech", obj);
+  if (!res.ok && res.error) appendLog("Ovoz: " + res.error);
+}
+
+function sendSay() {
+  const inp = document.getElementById("sayInput");
+  const txt = inp.value.trim();
+  if (!txt) return;
+  speechCmd({ say: txt });
+  inp.value = "";
+}
+
+async function visionPatch(patch) {
+  const res = await postJson("/api/vision", patch);
+  if (!res.ok && res.error) appendLog("RGB Vision: " + res.error);
+}
+
+async function visionCalibrate() {
+  const res = await postJson("/api/vision", { action: "calibrate" });
+  if (res.ok) appendLog("Pol kalibrovka so'rovi yuborildi");
+  else appendLog("Kalibrovka xato: " + (res.error || ""));
+}
+
+async function set4kPreset(preset) {
+  const res = await postJson("/api/cam4k", { preset });
+  if (!res.ok) appendLog("4K xato: " + res.error);
+  else {
+    appendLog("4K sifat: " + preset);
+    setTimeout(() => { if (slot1Kind() === "cam4k") ensureSlot1(true); }, 450);
+  }
+}
+
+async function setDepthWidth(width) {
+  const res = await postJson("/api/depth", { width });
+  if (!res.ok) appendLog("HP60C xato: " + res.error);
+  else {
+    appendLog("HP60C aniqlik: " + width + "px");
+    setTimeout(() => {
+      if (slot1Kind() === "depth") ensureSlot1(true);
+      if (currentView === "split") ensureSlot2(true);
+    }, 600);
+  }
+}
+
+async function setQuickMode(mode) {
+  const speed = Number(document.getElementById("spdSlider").value || 140);
+  if (mode === "auto") {
+    stopDrive(false);
+    const res = await postJson("/api/nav", { enabled: true, speed });
+    if (!res.ok) appendLog("Avto-Nav: " + (res.error || "xato"));
+    else appendLog("Avto-Nav yoqildi");
+  } else {
+    await postJson("/api/nav", { enabled: false });
+    appendLog("Qo'lda rejim");
+  }
+}
+
+function setDeckTab(name, btn) {
+  document.querySelectorAll(".deck-tab").forEach(b => b.classList.remove("active"));
+  document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
+  if (btn) btn.classList.add("active");
+  const pane = document.getElementById("pane-" + name);
+  if (pane) pane.classList.add("active");
+}
+
+function slot1View() {
+  return currentView === "split" ? "cam4k" : currentView;
+}
+
+function slot1Kind() {
+  const v = slot1View();
+  if (v === "cam4k") return "cam4k";
+  if (v === "vision") return "vision";
+  if (v === "lidar") return "lidar";
+  if (v === "slam") return "slam";
+  if (v === "slam3d") return "slam3d";
+  return "depth";
+}
+
+function viewLabel(v) {
+  const map = {
+    slam: "SLAM Xarita (2D LD19 + 3D HP60C)",
+    slam3d: "3D Xarita (LD19 + HP60C)",
+    lidar: "360° LD19 LiDAR Xarita",
+    vision: "To'siq (HP60C RGB+3D)",
+    cam4k: "4K Kuzatuv & QR",
+    overlay: "HP60C AR (RGB+3D)",
+    depth: "HP60C Chuqurlik (3D)",
+    map: "2D Xarita (Virtual LiDAR)",
+    camera: "HP60C RGB",
+  };
+  return map[v] || v;
+}
+
+function streamUrlFor(view) {
+  if (view === "cam4k") return "/api/cam4k/stream?t=" + Date.now();
+  if (view === "vision") return "/api/vision/stream?t=" + Date.now();
+  if (view === "lidar") return "/api/lidar/stream?t=" + Date.now();
+  if (view === "slam") return "/api/slam/stream?t=" + Date.now();
+  if (view === "slam3d") return "/api/slam/stream3d?t=" + Date.now();
+  return "/api/depth/stream?v=" + view + "&t=" + Date.now();
+}
+
+function isProbeable(view) {
+  return view === "overlay" || view === "depth" || view === "camera";
+}
+
+function setView(view, btn) {
+  currentView = view;
+  document.querySelectorAll("[data-view]").forEach(b => b.classList.remove("active"));
+  if (btn) btn.classList.add("active");
+  document.getElementById("cross1").style.display = "none";
+  document.getElementById("cross2").style.display = "none";
+  ensureSlot1(true);
+  ensureSlot2(true);
+}
+
+function refreshAll() {
+  ensureSlot1(true);
+  ensureSlot2(true);
+}
+
+function stopWebRTC() {
+  if (whepPc) {
+    try { whepPc.close(); } catch (_) {}
+    whepPc = null;
+  }
+  whepActive = false;
+  const box1 = document.getElementById("camBox1");
+  const vid1 = document.getElementById("vid1");
+  box1.classList.remove("live-video");
+  if (vid1 && vid1.srcObject) {
+    try { vid1.srcObject.getTracks().forEach(t => t.stop()); } catch (_) {}
+    vid1.srcObject = null;
+  }
+}
+
+async function startWebRTC() {
+  if (!webrtcInfo || !webrtcInfo.enabled || !window.RTCPeerConnection) return false;
+  if (Date.now() < whepRetryAt) return false;
+  stopWebRTC();
+  const box1 = document.getElementById("camBox1");
+  const img1 = document.getElementById("img1");
+  const vid1 = document.getElementById("vid1");
+  const badge1 = document.getElementById("camBadge1");
+  const pc = new RTCPeerConnection({ iceServers: [] });
+  whepPc = pc;
+  pc.addTransceiver("video", { direction: "recvonly" });
+
+  let failed = false;
+  const fallback = () => {
+    if (failed || whepPc !== pc) return;
+    failed = true;
+    stopWebRTC();
+    whepRetryAt = Date.now() + 8000;
+    if (slot1View() === "cam4k") {
+      badge1.textContent = "4K Kamera · MJPEG";
+      img1.src = streamUrlFor("cam4k");
+    }
+  };
+
+  pc.ontrack = ev => {
+    if (whepPc !== pc) return;
+    if (ev.receiver && "playoutDelayHint" in ev.receiver) ev.receiver.playoutDelayHint = 0;
+    vid1.srcObject = ev.streams[0];
+    vid1.play().catch(() => {});
+    whepActive = true;
+    img1.removeAttribute("src");
+    box1.classList.remove("live");
+    box1.classList.add("live-video");
+    badge1.textContent = "4K Kamera · WebRTC H.264";
+  };
+  pc.onconnectionstatechange = () => {
+    if (["failed", "disconnected", "closed"].includes(pc.connectionState)) fallback();
+  };
+
+  try {
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    const url = `${location.protocol}//${location.hostname}:${webrtcInfo.port}/${webrtcInfo.path}/whep`;
+    const resp = await fetch(url, { method: "POST", headers: { "Content-Type": "application/sdp" }, body: offer.sdp });
+    if (!resp.ok) { fallback(); return false; }
+    const answerSdp = await resp.text();
+    if (whepPc !== pc) return false;
+    await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
+    setTimeout(() => { if (whepPc === pc && !whepActive) fallback(); }, 3500);
+    return true;
+  } catch (_) {
+    fallback();
+    return false;
+  }
+}
+
+function ensureSlot1(force) {
+  const grid = document.getElementById("videoGrid");
+  const box1 = document.getElementById("camBox1");
+  const img1 = document.getElementById("img1");
+  const badge1 = document.getElementById("camBadge1");
+
+  grid.classList.toggle("split", currentView === "split");
+
+  const v1 = slot1View();
+  const kind = slot1Kind();
+  const is4k = kind === "cam4k";
+  const ready = kind === "cam4k" ? lastCam4kReady : (kind === "vision" ? lastVisOk : ((kind === "lidar" || kind === "slam") ? true : lastDepthOk));
+
+  box1.classList.toggle("wide", is4k);
+  box1.classList.toggle("clickable", isProbeable(v1) || (v1 === "slam" && slamPickMode));
+  if (!is4k) {
+    stopWebRTC();
+    badge1.textContent = viewLabel(v1);
+  } else if (!whepActive) {
+    badge1.textContent = "4K Kamera · MJPEG";
+  }
+
+  if (ready === false) {
+    stopWebRTC();
+    box1.classList.remove("live");
+    img1.removeAttribute("src");
+    activeSlot1View = null;
+    return;
+  }
+  if (ready === null) return;
+  if (is4k && webrtcInfo && webrtcInfo.enabled && Date.now() >= whepRetryAt) {
+    if (force || activeSlot1View !== v1 || !whepActive) {
+      activeSlot1View = v1;
+      startWebRTC();
+    }
+    return;
+  }
+  if (force || activeSlot1View !== v1 || !img1.getAttribute("src")) {
+    activeSlot1View = v1;
+    img1.src = streamUrlFor(v1);
+  }
+}
+
+function ensureSlot2(force) {
+  const box2 = document.getElementById("camBox2");
+  const img2 = document.getElementById("img2");
+  if (currentView !== "split") {
+    box2.style.display = "none";
+    box2.classList.remove("live");
+    img2.removeAttribute("src");
+    activeSlot2View = null;
+    return;
+  }
+  box2.style.display = "flex";
+  const v2 = sensorMode === "lidar" ? "lidar" : "overlay";
+  document.getElementById("camBadge2").textContent = viewLabel(v2);
+  if (sensorMode !== "lidar" && lastDepthOk === false) {
+    box2.classList.remove("live");
+    img2.removeAttribute("src");
+    activeSlot2View = null;
+    return;
+  }
+  if (sensorMode !== "lidar" && lastDepthOk === null) return;
+  if (force || activeSlot2View !== v2 || !img2.getAttribute("src")) {
+    activeSlot2View = v2;
+    img2.src = streamUrlFor(v2);
+  }
+}
+
+function scheduleReconnect1() {
+  if (reconnectTimer1) return;
+  reconnectTimer1 = setTimeout(() => { reconnectTimer1 = null; ensureSlot1(true); }, 1200);
+}
+function scheduleReconnect2() {
+  if (reconnectTimer2) return;
+  reconnectTimer2 = setTimeout(() => { reconnectTimer2 = null; if (currentView === "split") ensureSlot2(true); }, 1200);
+}
+
+document.getElementById("img1").onload = () => document.getElementById("camBox1").classList.add("live");
+document.getElementById("img2").onload = () => document.getElementById("camBox2").classList.add("live");
+document.getElementById("img1").onerror = () => {
+  document.getElementById("camBox1").classList.remove("live");
+  activeSlot1View = null;
+  scheduleReconnect1();
+};
+document.getElementById("img2").onerror = () => {
+  document.getElementById("camBox2").classList.remove("live");
+  activeSlot2View = null;
+  if (currentView === "split") scheduleReconnect2();
+};
+
+async function handleProbeClick(ev, imgId, crossId, viewName) {
+  const img = document.getElementById(imgId);
+  if (!img.naturalWidth || !img.naturalHeight) return;
+  const rect = img.getBoundingClientRect();
+  const boxRatio = rect.width / rect.height;
+  const imgRatio = img.naturalWidth / img.naturalHeight;
+  let rw, rh, ox, oy;
+  if (imgRatio > boxRatio) {
+    rw = rect.width; rh = rect.width / imgRatio; ox = 0; oy = (rect.height - rh) / 2;
+  } else {
+    rh = rect.height; rw = rect.height * imgRatio; ox = (rect.width - rw) / 2; oy = 0;
+  }
+  const cx = ev.clientX - rect.left, cy = ev.clientY - rect.top;
+  const u = (cx - ox) / rw, v = (cy - oy) / rh;
+  if (u < 0 || u > 1 || v < 0 || v > 1) return;
+
+  if (viewName === "slam" && slamPickMode) {
+    const nm = document.getElementById("wpName").value.trim();
+    const res = await postJson("/api/slam", { action: "add_point", u, v, name: nm });
+    if (res.ok && res.waypoint) {
+      document.getElementById("wpName").value = "";
+      appendLog(`SLAM nuqta qo'shildi: ${res.waypoint.name} (${res.waypoint.x}, ${res.waypoint.y})`);
+    } else appendLog("SLAM xato: " + (res.error || ""));
+    return;
+  }
+  if (viewName === "slam" && slamEraseMode) {
+    await eraseAtUV(u, v);
+    return;
+  }
+  if (!isProbeable(viewName)) return;
+  const cross = document.getElementById(crossId);
+  cross.style.left = cx + "px"; cross.style.top = cy + "px"; cross.style.display = "block";
+  try {
+    const p = await (await fetch(`/api/depth/probe?u=${u.toFixed(3)}&v=${v.toFixed(3)}`)).json();
+    const out = document.getElementById("probeText");
+    if (!p.ok || !p.valid) { out.innerHTML = "Nuqta: <strong>ko'r zona</strong>"; return; }
+    const labMap = { floor: "POL", obstacle: "TO'SIQ", cliff: "CHUQURLIK", high: "YUQORI", unknown: "NOMA'LUM" };
+    out.innerHTML = `Nuqta: <strong>${p.dist.toFixed(2)} m</strong> (Old: ${p.fwd.toFixed(2)} m · Yon: ${Math.round(p.x * 100)} sm · H: ${Math.round(p.height * 100)} sm · <strong>${labMap[p.label] || p.label}</strong>)`;
+  } catch (e) { appendLog("Probe xato: " + e.message); }
+}
+document.getElementById("img1").addEventListener("click", e => handleProbeClick(e, "img1", "cross1", slot1View()));
+document.getElementById("img2").addEventListener("click", e => handleProbeClick(e, "img2", "cross2", "overlay"));
+
+async function eraseAtUV(u, v) {
+  const radEl = document.getElementById("eraseRad");
+  const radius_m = radEl ? Number(radEl.value || 0.35) : 0.35;
+  await postJson("/api/slam", { action: "erase", u, v, radius_m, target: "all" });
+}
+function eventToImgUV(ev, imgId) {
+  const img = document.getElementById(imgId);
+  if (!img || !img.naturalWidth) return null;
+  const rect = img.getBoundingClientRect();
+  const scale = Math.min(rect.width / img.naturalWidth, rect.height / img.naturalHeight);
+  const rw = img.naturalWidth * scale, rh = img.naturalHeight * scale;
+  const ox = (rect.width - rw) / 2, oy = (rect.height - rh) / 2;
+  const u = (ev.clientX - rect.left - ox) / rw;
+  const v = (ev.clientY - rect.top - oy) / rh;
+  if (u < 0 || u > 1 || v < 0 || v > 1) return null;
+  return [u, v];
+}
+const _img1El = document.getElementById("img1");
+_img1El.addEventListener("pointerdown", e => {
+  if (slot1View() === "slam" && slamEraseMode) {
+    e.preventDefault();
+    slamErasingDrag = true;
+    const uv = eventToImgUV(e, "img1");
+    if (uv) { lastEraseSent = Date.now(); eraseAtUV(uv[0], uv[1]); }
+  }
+});
+_img1El.addEventListener("pointermove", e => {
+  if (!slamErasingDrag || slot1View() !== "slam" || !slamEraseMode) return;
+  const now = Date.now();
+  if (now - lastEraseSent < 120) return;
+  e.preventDefault();
+  const uv = eventToImgUV(e, "img1");
+  if (uv) { lastEraseSent = now; eraseAtUV(uv[0], uv[1]); }
+});
+window.addEventListener("pointerup", () => { slamErasingDrag = false; });
+window.addEventListener("pointercancel", () => { slamErasingDrag = false; });
+
+async function saveMount() {
+  const h = Number(document.getElementById("mntHeight").value) / 100.0;
+  const p = Number(document.getElementById("mntPitch").value);
+  const r = Number(document.getElementById("mntRoll").value);
+  const res = await postJson("/api/depth", { height: h, pitch: p, roll: r });
+  document.getElementById("mountMsg").textContent = res.ok ? "Saqlandi" : res.error;
+}
+async function levelCamera(btn) {
+  btn.disabled = true;
+  const res = await postJson("/api/depth", { action: "level" });
+  btn.disabled = false;
+  if (res.ok && res.depth) { mountInit = false; document.getElementById("mountMsg").textContent = "O'lchandi!"; }
+  else document.getElementById("mountMsg").textContent = res.error || "Xato";
+}
+async function saveGuard() {
+  await postJson("/api/config", { guard_enabled: document.getElementById("chkGuard").checked });
+}
+async function saveConfig() {
+  await postJson("/api/config", {
+    serial_port: document.getElementById("cfgSerial").value.trim(),
+    guard_enabled: document.getElementById("chkGuard").checked,
+    stop_dist: Number(document.getElementById("cfgStopDist").value || 0.75),
+    slow_dist: Number(document.getElementById("cfgSlowDist").value || 1.40),
+  });
+  appendLog("Sozlamalar saqlandi");
+}
+
+function emergencyStop() {
+  stopDrive(false);
+  calPost({ action: "abort" });
+  postJson("/api/nav", { enabled: false });
+  espCmd("STOP");
+  appendLog("FAVQULODDA TO'XTASH!");
+}
+
+function expandDir(d) {
+  if (d === "FL") return ["F", "L"];
+  if (d === "FR") return ["F", "R"];
+  return [d];
+}
+function computeDriveVec() {
+  const s = Number(document.getElementById("spdSlider").value || 140);
+  let fwd = 0, turn = 0;
+  if (heldKeys.has("F")) fwd += 1;
+  if (heldKeys.has("B")) fwd -= 1;
+  if (heldKeys.has("L")) turn -= 1;
+  if (heldKeys.has("R")) turn += 1;
+  if (!fwd && !turn) return null;
+  if (fwd && turn) {
+    const outer = s, inner = Math.round(s * 0.4);
+    const l = turn > 0 ? outer : inner;
+    const r = turn > 0 ? inner : outer;
+    return fwd > 0 ? [l, r] : [-l, -r];
+  }
+  if (fwd) return [fwd * s, fwd * s];
+  const t = Math.max(115, Math.round(s * 0.85));
+  return [turn * t, -turn * t];
+}
+function syncDpadHighlight() {
+  document.querySelectorAll("[data-dir]").forEach(btn => {
+    const parts = expandDir(btn.dataset.dir);
+    btn.classList.toggle("pressed", parts.every(p => heldKeys.has(p)) && heldKeys.size === parts.length);
+  });
+}
+async function sendDriveTick() {
+  const vec = computeDriveVec();
+  if (!vec) { stopDrive(true); return; }
+  if (driveInFlight) return;
+  driveInFlight = true;
+  try {
+    const res = await postJson("/api/esp/cmd", { cmd: `M,${vec[0]},${vec[1]}`, drive: activeDriveId });
+    if (res && res.blocked) {
+      document.getElementById("guardBlockMsg").textContent = res.message || "To'siq yaqin";
+      document.getElementById("guardBlockBanner").style.display = "block";
+    }
+    if (res && !res.ok && res.message) appendLog("ESP: " + res.message);
+  } catch (e) {
+    appendLog("Aloqa xatosi: " + e.message);
+  } finally {
+    driveInFlight = false;
+  }
+}
+function startDriveDir(dir) {
+  expandDir(dir).forEach(k => heldKeys.add(k));
+  syncDpadHighlight();
+  if (!activeDriveId) activeDriveId = "d" + Date.now();
+  sendDriveTick();
+  if (!driveTimer) driveTimer = setInterval(sendDriveTick, 150);
+}
+function stopDriveDir(dir) {
+  expandDir(dir).forEach(k => heldKeys.delete(k));
+  syncDpadHighlight();
+  if (heldKeys.size === 0) stopDrive(true);
+  else sendDriveTick();
+}
+function stopDrive(sendStop = true) {
+  heldKeys.clear();
+  syncDpadHighlight();
+  if (driveTimer) { clearInterval(driveTimer); driveTimer = null; }
+  const oldId = activeDriveId;
+  activeDriveId = null;
+  if (sendStop) espCmd("STOP", oldId);
+}
+
+document.querySelectorAll("[data-dir]").forEach(btn => {
+  const d = btn.dataset.dir;
+  btn.addEventListener("pointerdown", e => { e.preventDefault(); startDriveDir(d); });
+  btn.addEventListener("pointerup", () => stopDriveDir(d));
+  btn.addEventListener("pointerleave", () => { if (expandDir(d).some(p => heldKeys.has(p))) stopDriveDir(d); });
+  btn.addEventListener("pointercancel", () => { if (expandDir(d).some(p => heldKeys.has(p))) stopDriveDir(d); });
+});
+
+const keyMap = { w: "F", ArrowUp: "F", s: "B", ArrowDown: "B", a: "L", ArrowLeft: "L", d: "R", ArrowRight: "R" };
+window.addEventListener("keydown", e => {
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+  if (e.code === "Space") { e.preventDefault(); emergencyStop(); return; }
+  if (e.key === "+" || e.key === "=") {
+    const sl = document.getElementById("spdSlider");
+    sl.value = Math.min(220, Number(sl.value) + 10);
+    document.getElementById("spdVal").textContent = sl.value;
+    return;
+  }
+  if (e.key === "-") {
+    const sl = document.getElementById("spdSlider");
+    sl.value = Math.max(115, Number(sl.value) - 10);
+    document.getElementById("spdVal").textContent = sl.value;
+    return;
+  }
+  const dir = keyMap[e.key] || keyMap[e.key.toLowerCase()];
+  if (dir && !e.repeat) { e.preventDefault(); startDriveDir(dir); }
+});
+window.addEventListener("keyup", e => {
+  const dir = keyMap[e.key] || keyMap[e.key.toLowerCase()];
+  if (dir) stopDriveDir(dir);
+});
+
+function calDirChanged() {
+  const d = document.getElementById("calDir").value;
+  document.getElementById("calUnit").textContent = (d === "chapga" || d === "o'ngga") ? "°" : "sm";
+}
+async function calPost(body) {
+  const res = await postJson("/api/calib", body);
+  if (!res.ok && res.error) appendLog("Kalibrovka: " + res.error);
+}
+function calRun() {
+  const d = document.getElementById("calDir").value;
+  let l = Number(document.getElementById("calL").value || 0);
+  let r = Number(document.getElementById("calR").value || 0);
+  if (d === "orqaga") { l = -Math.abs(l); r = -Math.abs(r); }
+  else if (d === "chapga") { l = -Math.abs(l); r = Math.abs(r); }
+  else if (d === "o'ngga") { l = Math.abs(l); r = -Math.abs(r); }
+  calPost({ action: "run", left: l, right: r, seconds: Number(document.getElementById("calSec").value || 2) });
+}
+function calRecord() {
+  const v = Number(document.getElementById("calMeas").value);
+  if (!v) return;
+  calPost({ action: "record", measured: v });
+  document.getElementById("calMeas").value = "";
+}
+
+const MISSION_LABELS = {
+  IDLE: ["KUTMOQDA", ""],
+  CRUISE_SEARCH: ["QIDIRMOQDA", "active"],
+  APPROACH_QR: ["QR GA YAQIN", "active"],
+  SEARCH_SCAN: ["QR QIDIRISH", "warn"],
+  AVOID_OBSTACLE: ["TO'SIQ AYLANISH", "warn"],
+  RECOVER_BACK: ["ORQAGA QAYTISH", "warn"],
+  ARRIVED_WAIT: ["BEKATDA", "ok"],
+  LEAVE_STATION: ["CHIQMOQDA", "active"],
+  COMPLETED: ["YAKUNLANDI", "ok"],
+  PAUSED: ["PAUZA", "bad"],
+};
+
+function escHtml(s) {
+  return String(s || "").replace(/[&<>"']/g, ch => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[ch]));
+}
+
+function renderRoute() {
+  const el = document.getElementById("routeDisplay");
+  if (!el) return;
+  if (!routeQueue.length) {
+    el.style.color = "var(--muted)";
+    el.textContent = "Bekatlarni tanlang...";
+    return;
+  }
+  const names = routeQueue.map(id => {
+    const found = stationsCache.find(s => s.id === id);
+    return found ? found.name : id;
+  });
+  if (document.getElementById("chkReturnBase").checked && routeQueue[routeQueue.length - 1] !== "BAZA" && stationsCache.some(s => s.id === "BAZA")) {
+    names.push("Baza (Start)");
+  }
+  el.style.color = "var(--text)";
+  el.textContent = names.join(" → ");
+}
+function addToRoute(sid) { routeQueue.push(sid); renderRoute(); }
+function clearRoute() { routeQueue = []; renderRoute(); }
+
+async function missionCmd(body) {
+  const res = await postJson("/api/mission", body);
+  if (!res.ok && res.error) appendLog("Missiya: " + res.error);
+  else if (body.action === "start") appendLog("Missiya boshlandi");
+  else if (body.action === "goto") appendLog("Bekatga yo'l: " + body.station_id);
+  else if (body.action === "stop") appendLog("Missiya to'xtatildi");
+  else if (body.action === "confirm") appendLog("Yuk olindi — davom etmoqda");
+  return res;
+}
+async function stationCmd(body) {
+  const res = await postJson("/api/stations", body);
+  if (!res.ok && res.error) appendLog("Bekat: " + res.error);
+  return res;
+}
+function setStopOnQr(enabled) {
+  missionCmd({ action: "config", stop_on_qr: !!enabled });
+  appendLog("QR ko'rganda to'xtash: " + (enabled ? "Yoqiq" : "O'chiq"));
+}
+function saveMissionConfig() {
+  const dwell_sec = Number(document.getElementById("mDwell").value || 8);
+  const approach_dist = Number(document.getElementById("mApproach").value || 0.65);
+  const qr_size_cm = Number(document.getElementById("mQrCm").value || 14);
+  const return_base = !!document.getElementById("chkReturnBase").checked;
+  renderRoute();
+  missionCmd({ action: "config", dwell_sec, approach_dist, qr_size_cm, return_base });
+}
+function startMission() {
+  if (!routeQueue.length) { appendLog("Missiya: avval bekat tanlang"); return; }
+  missionCmd({
+    action: "start",
+    route: routeQueue.slice(),
+    return_base: !!document.getElementById("chkReturnBase").checked,
+    speed: Number(document.getElementById("spdSlider").value || 140),
+    dwell_sec: Number(document.getElementById("mDwell").value || 8),
+    approach_dist: Number(document.getElementById("mApproach").value || 0.65),
+  });
+}
+function gotoStation(sid) {
+  missionCmd({
+    action: "goto",
+    station_id: sid,
+    speed: Number(document.getElementById("spdSlider").value || 140),
+    dwell_sec: Number(document.getElementById("mDwell").value || 8),
+    approach_dist: Number(document.getElementById("mApproach").value || 0.65),
+  });
+}
+
+/* QR Generator */
+function updateQrPreviewCap() {
+  const txt = document.getElementById("genText").value.trim();
+  const nm = document.getElementById("genName").value.trim();
+  document.getElementById("qrPreviewCap").textContent = nm || txt || "Bo'sh";
+}
+function refreshQrPreview() {
+  const txt = document.getElementById("genText").value.trim();
+  const img = document.getElementById("qrPreviewImg");
+  updateQrPreviewCap();
+  if (!txt) { img.removeAttribute("src"); return; }
+  img.src = `/api/qr/svg?text=${encodeURIComponent(txt)}&size=240&t=${Date.now()}`;
+}
+function scheduleQrPreview() {
+  if (qrPreviewTimer) clearTimeout(qrPreviewTimer);
+  qrPreviewTimer = setTimeout(refreshQrPreview, 180);
+}
+function loadStationIntoGen(sid) {
+  const st = stationsCache.find(x => x.id === sid);
+  if (!st) return;
+  document.getElementById("genText").value = st.qr || st.id;
+  document.getElementById("genName").value = st.name || st.id;
+  document.getElementById("genDwell").value = st.dwell != null ? st.dwell : 8;
+  refreshQrPreview();
+}
+async function saveGeneratedStation() {
+  const qr = document.getElementById("genText").value.trim();
+  const name = document.getElementById("genName").value.trim() || qr;
+  const dwell = Number(document.getElementById("genDwell").value || 8);
+  if (!qr) { appendLog("QR matn kiriting"); return; }
+  const id = qr.toUpperCase().replace(/[^A-Z0-9_\-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 24) || "BEKAT";
+  const res = await stationCmd({ action: "upsert", id, name, qr, dwell });
+  if (res.ok) appendLog("Bekat saqlandi: " + name);
+}
+function downloadQr(fmt) {
+  const txt = document.getElementById("genText").value.trim();
+  if (!txt) { appendLog("QR matn kiriting"); return; }
+  const nm = document.getElementById("genName").value.trim();
+  const url = fmt === "png"
+    ? `/api/qr/png?text=${encodeURIComponent(txt)}&label=${encodeURIComponent(nm)}&size=480&download=1`
+    : `/api/qr/svg?text=${encodeURIComponent(txt)}&size=400&download=1`;
+  window.open(url, "_blank");
+}
+function printSingleQr() {
+  const txt = document.getElementById("genText").value.trim();
+  if (!txt) { appendLog("QR matn kiriting"); return; }
+  const nm = document.getElementById("genName").value.trim() || txt;
+  const cm = Number(document.getElementById("genCm").value || 14);
+  window.open(`/api/qr/print?text=${encodeURIComponent(txt)}&name=${encodeURIComponent(nm)}&cm=${encodeURIComponent(cm)}`, "_blank");
+}
+
+function renderStations(list) {
+  const sig = JSON.stringify(list);
+  if (sig === lastStationsSig) return;
+  lastStationsSig = sig;
+  stationsCache = list;
+  const btns = document.getElementById("stationBtns");
+  if (btns) {
+    btns.innerHTML = list.map(s =>
+      `<span class="station-btn-group">` +
+      `<button title="Marshrutga qo'shish" onclick="addToRoute('${escHtml(s.id)}')">+ ${escHtml(s.name)}</button>` +
+      `<button class="go-now" title="Darhol shu bekatga borish" onclick="gotoStation('${escHtml(s.id)}')">→</button>` +
+      `</span>`
+    ).join("");
+  }
+  const edit = document.getElementById("stationEditList");
+  if (edit) {
+    edit.innerHTML = list.map(s =>
+      `<div class="st-row">` +
+      `<span><strong>${escHtml(s.name)}</strong> <small style="color:var(--muted)">(${escHtml(s.qr)}, ${s.dwell}s)</small></span>` +
+      `<span class="row" style="gap:4px">` +
+      `<button class="btn sm" onclick="loadStationIntoGen('${escHtml(s.id)}')">QR</button>` +
+      `<button class="btn sm red" onclick="stationCmd({action:'delete',id:'${escHtml(s.id)}'})">×</button>` +
+      `</span></div>`
+    ).join("");
+  }
+  renderRoute();
+}
+
+function renderQrSvg(qrList) {
+  const svg = document.getElementById("qrSvg1");
+  if (!svg) return;
+  if (slot1Kind() !== "cam4k" || !qrList.length) { svg.innerHTML = ""; return; }
+  const items = qrList.filter(q => q.source === "cam4k" && Array.isArray(q.box) && q.box.length === 4);
+  svg.innerHTML = items.map(q => {
+    const pts = q.box.map(p => `${(p[0] * 1000).toFixed(1)},${(p[1] * 1000).toFixed(1)}`).join(" ");
+    const xs = q.box.map(p => p[0] * 1000);
+    const ys = q.box.map(p => p[1] * 1000);
+    const lx = Math.max(8, Math.min(...xs));
+    const ly = Math.max(26, Math.min(...ys) - 10);
+    const name = escHtml(q.station_name || q.text || "QR");
+    const dist = Number(q.dist || 0).toFixed(2);
+    return `<polygon points="${pts}" fill="rgba(34,197,94,0.12)" stroke="#4ade80" stroke-width="5"/>` +
+           `<text x="${lx}" y="${ly}" fill="#4ade80" font-size="26" font-weight="700" stroke="#052e16" stroke-width="4" paint-order="stroke">${name} (${dist}m)</text>`;
+  }).join("");
+}
+
+function renderPiTemp(sys) {
+  const pill = document.getElementById("pillTemp");
+  const dot = document.getElementById("dotTemp");
+  const lbl = document.getElementById("lblTemp");
+  const mTemp = document.getElementById("mTemp");
+  const pMeta = document.getElementById("probeMeta");
+  if (!sys || sys.temp_c == null) {
+    lbl.textContent = "Pi: --°C";
+    mTemp.textContent = "--";
+    return;
+  }
+  const t = Number(sys.temp_c);
+  const cpu = Number(sys.cpu_pct || 0);
+  const isHot = t >= 72;
+  const isLowV = !!sys.undervoltage_now;
+  const isThrot = !!sys.throttled_now && !isLowV;
+  const warm = t >= 60 || isLowV || isThrot;
+  const warnTag = isHot ? " ISSIQ!" : (isLowV ? " · 5V PAST" : (isThrot ? " · SEKIN" : ""));
+  pill.className = "pill " + (isHot ? "temp-bad" : (warm ? "temp-warn" : "temp-ok"));
+  dot.className = "dot " + (isHot ? "bad" : (warm ? "warn" : "ok"));
+  lbl.textContent = `Pi: ${t.toFixed(1)}°C · CPU ${cpu.toFixed(0)}%${warnTag}`;
+  pill.title = `RAM: ${sys.ram_used_mb}/${sys.ram_total_mb} MB (${sys.ram_pct}%) | Load: ${sys.load1} | Throttle: ${sys.throttled}`;
+  mTemp.textContent = `${t.toFixed(1)} °C`;
+  mTemp.style.color = isHot ? "var(--red)" : (t >= 60 ? "var(--amber)" : "var(--green)");
+  pMeta.textContent = `RAM: ${sys.ram_pct}% · Load: ${sys.load1} · Thr: ${sys.throttled}`;
+}
+
+async function slamAction(action, extra) {
+  const res = await postJson("/api/slam", Object.assign({ action }, extra || {}));
+  if (!res.ok && res.error) appendLog("SLAM: " + res.error);
+  else if (action === "start_mapping") appendLog("SLAM xarita yaratish boshlandi");
+  else if (action === "stop_mapping") appendLog("SLAM lokalizatsiya rejimi");
+  else if (action === "save") appendLog("SLAM xarita saqlandi");
+  else if (action === "clear") appendLog("SLAM xarita tozalandi");
+  else if (res.ok && (action === "goto" || action === "route")) appendLog("SLAM marshrut boshlandi");
+  else if (res.ok && action === "config") appendLog("To'siq kutish vaqti saqlandi");
+  else if (res.ok && action === "relocalize" && res.relocalize) appendLog("360° qidiruv: q=" + res.relocalize.match_q + " (" + res.relocalize.ms + "ms) " + (res.relocalize.ok ? "TOPILDI" : "past"));
+  else if (res.ok && action === "enrich_3d") appendLog("HP60C 3D boyitish: " + (extra && extra.enabled ? "Yoqiq" : "O'chiq"));
+  else if (res.ok && action === "clean_noise" && res.clean) appendLog(`Shovqin tozalandi: 2D=${res.clean.removed_2d}, 3D=${res.clean.removed_3d}`);
+  else if (res.ok && action === "undo") appendLog("Oxirgi o'zgartirish qaytarildi");
+  return res;
+}
+function toggleSlamErase() {
+  slamEraseMode = !slamEraseMode;
+  if (slamEraseMode && slamPickMode) {
+    slamPickMode = false;
+    const bp = document.getElementById("btnSlamPick");
+    bp.classList.remove("green");
+    bp.textContent = "Xaritaga bosib qo'yish";
+  }
+  const b = document.getElementById("btnSlamErase");
+  b.classList.toggle("amber", slamEraseMode);
+  b.textContent = slamEraseMode ? "O'chirish: bosib suring" : "O'chirgich";
+  if (slamEraseMode && currentView !== "slam") {
+    setView("slam", document.querySelector("[data-view=slam]"));
+  }
+  document.getElementById("camBox1").classList.toggle("clickable", isProbeable(slot1View()) || (slot1View() === "slam" && (slamPickMode || slamEraseMode)));
+}
+function toggleSlamPick() {
+  slamPickMode = !slamPickMode;
+  if (slamPickMode && slamEraseMode) {
+    slamEraseMode = false;
+    const be = document.getElementById("btnSlamErase");
+    be.classList.remove("amber");
+    be.textContent = "O'chirgich";
+  }
+  const b = document.getElementById("btnSlamPick");
+  b.classList.toggle("green", slamPickMode);
+  b.textContent = slamPickMode ? "Xaritaga bosing..." : "Xaritaga bosib qo'yish";
+  if (slamPickMode && currentView !== "slam") {
+    setView("slam", document.querySelector("[data-view=slam]"));
+  }
+  document.getElementById("camBox1").classList.toggle("clickable", isProbeable(slot1View()) || (slot1View() === "slam" && (slamPickMode || slamEraseMode)));
+}
+async function addSlamPointRobot() {
+  const nm = document.getElementById("wpName").value.trim();
+  const res = await slamAction("add_point", { use_robot: true, name: nm });
+  if (res.ok && res.waypoint) {
+    document.getElementById("wpName").value = "";
+    appendLog("Nuqta qo'shildi: " + res.waypoint.name);
+  }
+}
+function renderSlamRoute() {
+  const el = document.getElementById("slamRouteDisp");
+  if (!el) return;
+  if (!slamRouteQueue.length) {
+    el.style.color = "var(--muted)";
+    el.textContent = "Nuqtalarni tanlang...";
+    return;
+  }
+  el.style.color = "var(--text)";
+  el.textContent = slamRouteQueue.map(id => {
+    const f = slamWpsCache.find(w => w.id === id);
+    return f ? f.name : id;
+  }).join(" → ");
+}
+function startSlamRoute() {
+  if (!slamRouteQueue.length) { appendLog("Avval nuqta tanlang"); return; }
+  const speed = Number(document.getElementById("spdSlider").value || 160);
+  slamAction("route", { ids: slamRouteQueue.slice(), speed });
+}
+function renderSlam(s) {
+  if (!s) return;
+  if (!slamCfgInit && s.bypass_wait_s != null) {
+    slamCfgInit = true;
+    const bw = document.getElementById("slamBypassWait");
+    if (bw) bw.value = s.bypass_wait_s;
+  }
+  const mp = document.getElementById("slamModePill");
+  if (s.mode === "localize" && s.map_locked) {
+    mp.textContent = "SAQLANGAN";
+    mp.className = "state-pill ok";
+  } else {
+    mp.textContent = (s.mode || "idle").toUpperCase();
+    mp.className = "state-pill " + (s.mode === "mapping" ? "ok" : (s.mode === "localize" ? "active" : ""));
+  }
+  const p = s.pose || { x: 0, y: 0, deg: 0 };
+  const locTxt = s.localized ? "TOPILDI" : "QIDIRMOQDA";
+  document.getElementById("slamPose").textContent = `x=${Number(p.x).toFixed(2)} y=${Number(p.y).toFixed(2)} ${Number(p.deg).toFixed(0)}° (q=${Number(s.match_q || 0).toFixed(2)} · ${locTxt})`;
+  const e3 = document.getElementById("chkEnrich3d");
+  if (e3) e3.checked = !!s.enrich_3d;
+  const bu = document.getElementById("btnSlamUndo");
+  if (bu) bu.textContent = s.undo_count > 0 ? `Ortga (${s.undo_count})` : "Ortga";
+  document.getElementById("slamCells").textContent = `2D:${s.cells_2d || 0} / 3D:${s.cells_3d || 0}`;
+  const np = document.getElementById("slamNavPill");
+  const nh = document.getElementById("slamNavHint");
+  if (s.blocked_sec > 0 && s.nav_state === "DRIVING") {
+    np.textContent = "KUTMOQDA";
+    np.className = "state-pill warn";
+    nh.style.color = "var(--amber)";
+    nh.style.fontWeight = "700";
+  } else if (s.bypassing && s.nav_state === "DRIVING") {
+    np.textContent = "AYLANMOQDA";
+    np.className = "state-pill active";
+    nh.style.color = "var(--accent)";
+    nh.style.fontWeight = "700";
+  } else {
+    np.textContent = s.nav_state || "IDLE";
+    np.className = "state-pill " + (s.nav_state === "DRIVING" ? "active" : (s.nav_state === "ARRIVED_WAIT" || s.nav_state === "COMPLETED" ? "ok" : ""));
+    nh.style.color = "var(--muted)";
+    nh.style.fontWeight = "400";
+  }
+  nh.textContent = s.nav_hint || "Tayyor";
+  document.getElementById("btnSlamConfirm").style.display = s.nav_state === "ARRIVED_WAIT" ? "flex" : "none";
+  const wps = s.waypoints || [];
+  const sig = JSON.stringify(wps);
+  if (sig !== lastSlamWpsSig) {
+    lastSlamWpsSig = sig;
+    slamWpsCache = wps;
+    document.getElementById("wpList").innerHTML = wps.map(w =>
+      `<div class="st-row">` +
+      `<span><strong>${escHtml(w.name)}</strong> <small style="color:var(--muted)">(${Number(w.x).toFixed(2)}, ${Number(w.y).toFixed(2)})</small></span>` +
+      `<span class="row" style="gap:4px">` +
+      `<button class="btn sm" onclick="slamRouteQueue.push('${escHtml(w.id)}');renderSlamRoute()">+</button>` +
+      `<button class="btn sm green" onclick="slamAction('goto',{id:'${escHtml(w.id)}',speed:Number(document.getElementById('spdSlider').value||160)})">→</button>` +
+      `<button class="btn sm red" onclick="slamAction('delete_point',{id:'${escHtml(w.id)}'})">×</button>` +
+      `</span></div>`
+    ).join("");
+    renderSlamRoute();
+  }
+}
+
+async function setLidarOffset(deg) {
+  document.getElementById("lidOffset").value = deg;
+  const res = await postJson("/api/lidar", { angle_offset: Number(deg) });
+  if (res.ok) appendLog("LD19 ofset: " + deg + "°");
+  else appendLog("LD19 xato: " + (res.error || ""));
+}
+async function saveLidarCfg() {
+  const res = await postJson("/api/lidar", {
+    angle_offset: Number(document.getElementById("lidOffset").value || 0),
+    max_range: Number(document.getElementById("lidMaxR").value || 6),
+    port: document.getElementById("lidPort").value.trim() || "auto",
+  });
+  if (res.ok) appendLog("LD19 sozlamalari saqlandi");
+  else appendLog("LD19 xato: " + (res.error || ""));
+}
+function renderLidarBar(idFill, idVal, dist, maxR) {
+  const d = Number(dist != null ? dist : maxR);
+  const pct = Math.max(4, Math.min(100, Math.round((d / Math.max(1, maxR)) * 100)));
+  document.getElementById(idVal).textContent = d.toFixed(2);
+  const b = document.getElementById(idFill);
+  b.style.height = pct + "%";
+  b.style.background = d < 0.20 ? "var(--red)" : (d < 0.50 ? "var(--amber)" : "var(--green)");
+}
+function renderLidar(l) {
+  if (!l) return;
+  if (!lidarInit) {
+    lidarInit = true;
+    document.getElementById("lidOffset").value = l.angle_offset != null ? l.angle_offset : 0;
+    document.getElementById("lidMaxR").value = l.max_range != null ? l.max_range : 6;
+    document.getElementById("lidPort").value = l.port || "auto";
+  }
+  const maxR = Number(l.max_range || 6);
+  renderLidarBar("lbF", "lvF", l.front, maxR);
+  renderLidarBar("lbR", "lvR", l.right_min, maxR);
+  renderLidarBar("lbB", "lvB", l.back, maxR);
+  renderLidarBar("lbL", "lvL", l.left_min, maxR);
+  const act = l.ok ? (l.nav_action || "FORWARD") : "KUTILMOQDA";
+  const pill = document.getElementById("lidActionPill");
+  pill.textContent = act;
+  pill.className = "state-pill " + (!l.ok ? "warn" : (act === "TURN_AROUND" ? "bad" : (act === "FORWARD" ? "ok" : "active")));
+  document.getElementById("lidMeta").textContent = l.ok
+    ? `${Number(l.spin_hz || 0).toFixed(1)} Hz · ${l.points || 0} nuqta · CRC xato: ${l.bad_crc || 0}`
+    : (l.error || "kutilmoqda");
+  document.getElementById("lidPortLbl").textContent = l.opened || l.port || "auto";
+  const cfgSt = document.getElementById("lidCfgState");
+  cfgSt.textContent = l.ok ? "ULANGAN" : "KUTILMOQDA";
+  cfgSt.className = "state-pill " + (l.ok ? "ok" : "warn");
+  const wb = document.getElementById("lidarWarnBanner");
+  if (!l.ok) {
+    document.getElementById("lidarWarnMsg").textContent = l.error || "LD19 ma'lumot kelmayapti";
+    wb.style.display = "block";
+  } else {
+    wb.style.display = "none";
+  }
+}
+
+function renderVision(v) {
+  if (!v) return;
+  if (!visionInit && v.color_thresh != null) {
+    visionInit = true;
+    document.getElementById("chkVisEn").checked = !!v.enabled;
+    document.getElementById("chkVisFuse").checked = !!v.fuse_nav;
+    document.getElementById("chkVisGuard").checked = !!v.guard_manual;
+    document.getElementById("chkAutoHor").checked = v.auto_horizon !== false;
+    document.getElementById("slColor").value = v.color_thresh;
+    document.getElementById("vColorVal").textContent = v.color_thresh;
+    document.getElementById("slEdge").value = v.edge_thresh;
+    document.getElementById("vEdgeVal").textContent = v.edge_thresh;
+    document.getElementById("slBlk").value = v.block_pct;
+    document.getElementById("vBlkVal").textContent = v.block_pct;
+    document.getElementById("slKp").value = v.kp;
+    document.getElementById("vKpVal").textContent = v.kp;
+    document.getElementById("slHor").value = v.horizon_pct;
+    document.getElementById("vHorVal").textContent = v.horizon_pct;
+  }
+  const act = v.action || "KUTILMOQDA";
+  const ap = document.getElementById("visActionPill");
+  ap.textContent = act;
+  ap.className = "state-pill " + (act.includes("BLOK") ? "bad" : (act.includes("CHAP") || act.includes("O'NG") ? "warn" : (v.ok ? "ok" : "")));
+  const hInfo = (v.auto_horizon && v.geom_horizon_pct != null) ? ` · H:${Number(v.geom_horizon_pct).toFixed(0)}%` : "";
+  document.getElementById("visMeta").textContent = `${Number(v.vision_ms || 0).toFixed(1)} ms · ${Number(v.fps || 0).toFixed(1)} FPS · HP60C${hInfo}`;
+  const free = v.free || [0, 0, 0, 0, 0];
+  const blk = Number(v.block_pct || 45);
+  for (let i = 0; i < 5; i++) {
+    const p = Number(free[i] || 0);
+    document.getElementById("sp" + i).textContent = p;
+    const b = document.getElementById("sb" + i);
+    b.style.height = p + "%";
+    b.style.background = p >= 62 ? "var(--green)" : (p >= blk ? "var(--amber)" : "var(--red)");
+  }
+}
+
+async function pollState() {
+  try {
+    const st = await (await fetch("/api/state")).json();
+    const k = st.cam4k || {};
+    const d = st.depth || {};
+    const e = st.esp || {};
+    const g = st.guard || {};
+    const c = st.config || {};
+    const nav = st.auto_nav || {};
+    const mission = st.mission || null;
+    const tags = st.markers || [];
+    const qrs = st.qr || [];
+    const stations = st.stations || [];
+    const vis = st.vision || null;
+    const sys = st.sys || null;
+
+    if (!cfgInit) {
+      cfgInit = true;
+      document.getElementById("cfgSerial").value = c.serial_port || "";
+      document.getElementById("cfgStopDist").value = c.stop_dist;
+      document.getElementById("cfgSlowDist").value = c.slow_dist;
+      document.getElementById("chkGuard").checked = !!c.guard_enabled;
+    }
+    if (!missionInit && mission) {
+      missionInit = true;
+      document.getElementById("mDwell").value = mission.dwell_sec != null ? mission.dwell_sec : 8;
+      document.getElementById("mApproach").value = mission.approach_dist != null ? mission.approach_dist : 0.65;
+      document.getElementById("mQrCm").value = mission.qr_size_cm != null ? mission.qr_size_cm : 14;
+      document.getElementById("chkReturnBase").checked = !!mission.return_base;
+    }
+    if (!mountInit && d.height != null) {
+      mountInit = true;
+      document.getElementById("mntHeight").value = (d.height * 100).toFixed(1);
+      document.getElementById("mntPitch").value = Number(d.pitch || 0).toFixed(1);
+      document.getElementById("mntRoll").value = Number(d.roll || 0).toFixed(1);
+    }
+
+    renderPiTemp(sys);
+    sensorMode = st.sensor_mode || "hybrid";
+    const hasLidar = sensorMode === "hybrid" || sensorMode === "lidar";
+    const hasHp = sensorMode === "hybrid" || sensorMode === "hp60c";
+    const lid = st.lidar || (sensorMode === "lidar" ? d : null);
+    document.getElementById("pillLidar").style.display = hasLidar ? "inline-flex" : "none";
+    document.getElementById("lidarStrip").style.display = hasLidar ? "flex" : "none";
+    document.getElementById("lidarCfgCard").style.display = hasLidar ? "flex" : "none";
+    document.querySelectorAll(".hp-only").forEach(el => {
+      if (!hasHp) el.style.display = "none";
+      else if (el.classList.contains("sector-strip") || el.classList.contains("card")) el.style.display = "flex";
+      else el.style.display = "";
+    });
+    if (hasLidar && lid) {
+      renderLidar(lid);
+      document.getElementById("dotLidar").className = "dot " + (lid.ok ? "ok" : "warn");
+      document.getElementById("lblLidar").textContent = lid.ok ? `LD19: ${Number(lid.spin_hz || 0).toFixed(1)} Hz` : "LD19: Kutilmoqda";
+    }
+    if (hasHp) renderVision(vis);
+    if (st.slam) renderSlam(st.slam);
+
+    const prevWebrtcOn = !!(webrtcInfo && webrtcInfo.enabled);
+    webrtcInfo = k.webrtc || { enabled: false };
+    const webrtcTurnedOn = !prevWebrtcOn && !!webrtcInfo.enabled;
+    const c4Ready = !!(k.ok || k.standby);
+    const dpOk = !!d.ok;
+    const visOk = !!(vis && vis.ok);
+    const c4Changed = lastCam4kReady !== c4Ready;
+    const dpChanged = lastDepthOk !== dpOk;
+    const visChanged = lastVisOk !== visOk;
+    lastCam4kReady = c4Ready;
+    lastDepthOk = dpOk;
+    lastVisOk = visOk;
+
+    const s1Kind = slot1Kind();
+    if (s1Kind === "cam4k" && (c4Changed || (webrtcTurnedOn && !whepActive))) ensureSlot1(true);
+    if (s1Kind === "depth" && dpChanged) ensureSlot1(true);
+    if (s1Kind === "vision" && visChanged) ensureSlot1(true);
+    if (currentView === "split" && hasHp && dpChanged) ensureSlot2(true);
+
+    const modeTxt = (webrtcInfo && webrtcInfo.enabled) ? `WebRTC H.264 (${webrtcInfo.encoder || "auto"})` : `MJPEG (${k.stream_fps || "--"} FPS)`;
+    document.getElementById("dot4k").className = "dot " + (k.ok ? "ok" : (k.standby ? "warn" : "bad"));
+    document.getElementById("lbl4k").textContent = k.ok ? `4K: ${(k.fps || 0).toFixed(0)} FPS` : (k.standby ? "4K: Kutish" : "4K: Yo'q");
+    document.getElementById("cam4kInfo").textContent = k.ok
+      ? `${k.device || ""} · ${k.width}×${k.height} · ${k.fps} FPS · ${modeTxt}`
+      : (k.standby ? "Kutish rejimida" : (k.error || "ulanmagan"));
+    document.querySelectorAll("[data-preset]").forEach(b => b.classList.toggle("active", b.dataset.preset === k.preset));
+
+    const cb = document.getElementById("calibBanner");
+    cb.style.display = (hasHp && d.ok && (!d.calibrated || (d.valid_ratio != null && d.valid_ratio < 0.015))) ? "block" : "none";
+
+    document.getElementById("dotDepth").className = "dot " + (d.ok ? "ok" : (!hasHp ? "warn" : "bad"));
+    document.getElementById("lblDepth").textContent = hasHp
+      ? (d.ok ? `HP60C: ${(d.fps || 0).toFixed(0)} FPS` : "HP60C: Yo'q")
+      : (d.ok ? `LD19: ${Number(d.spin_hz || 0).toFixed(1)} Hz` : "LD19: Kutilmoqda");
+    document.querySelectorAll("[data-dw]").forEach(b => b.classList.toggle("active", Number(b.dataset.dw) === Number(d.width || 320)));
+
+    document.getElementById("cam1OffMsg").textContent = s1Kind === "cam4k"
+      ? (k.standby ? "4K kamera uyg'otilmoqda..." : (k.error || "4K kamera kutilmoqda"))
+      : (s1Kind === "vision" ? ((vis && vis.error) || "RGB kamera kutilmoqda") : (d.error || "Sensor kutilmoqda"));
+    document.getElementById("cam2OffMsg").textContent = hasHp ? (d.error || "HP60C kutilmoqda") : ((lid && lid.error) || "LD19 kutilmoqda");
+
+    const fVal = (lid && lid.ok && d.ok) ? Math.min(Number(lid.front), Number(d.front)) : ((lid && lid.ok) ? lid.front : d.front);
+    document.getElementById("mFront").textContent = fVal != null ? Number(fVal).toFixed(2) + " m" : "--";
+    document.getElementById("mSecondLbl").textContent = (lid && lid.ok) ? "Orqa (LD19)" : "Chuqurlik / Zina";
+    document.getElementById("mCliff").textContent = (lid && lid.ok)
+      ? (lid.back != null ? Number(lid.back).toFixed(2) + " m" : "--")
+      : (d.cliff != null ? Number(d.cliff).toFixed(2) + " m" : "--");
+    document.getElementById("mFpsLbl").textContent = hasHp ? "HP60C FPS" : "LD19 Hz";
+    document.getElementById("mDepthFps").textContent = hasHp
+      ? (d.fps != null ? Number(d.fps).toFixed(1) : "--")
+      : (d.spin_hz != null ? Number(d.spin_hz).toFixed(1) : "--");
+    document.getElementById("m4kFps").textContent = k.fps != null ? Number(k.fps).toFixed(1) : "--";
+    document.getElementById("navHint").textContent = (lid && lid.ok ? lid.nav_hint : d.nav_hint) || "--";
+
+    autoNavOn = !!(nav.enabled || (mission && mission.mode === "delivery" && mission.state !== "IDLE" && mission.state !== "COMPLETED"));
+    document.getElementById("modeManual").classList.toggle("active", !autoNavOn);
+    document.getElementById("modeAuto").classList.toggle("active", !!nav.enabled);
+    document.getElementById("autoNavState").textContent = autoNavOn ? (nav.action || "Faol") : "O'chiq";
+
+    renderStations(stations);
+    renderQrSvg(qrs);
+    if (mission) {
+      const mInfo = MISSION_LABELS[mission.state] || [mission.state || "KUTMOQDA", ""];
+      const pill = document.getElementById("missionStatePill");
+      pill.textContent = mInfo[0];
+      pill.className = "state-pill " + mInfo[1];
+      document.getElementById("missionTarget").textContent = mission.target_name || "--";
+      const total = (mission.route || []).length;
+      const done = total ? Math.min(total, (mission.route_index || 0) + (mission.state === "COMPLETED" ? 0 : 1)) : 0;
+      document.getElementById("missionProg").textContent = `${done}/${total}`;
+      let hintTxt = mission.hint || "Tayyor";
+      if (mission.state === "ARRIVED_WAIT" && mission.wait_remaining > 0) hintTxt += ` (${Number(mission.wait_remaining).toFixed(0)}s)`;
+      document.getElementById("missionHint").textContent = hintTxt;
+      document.getElementById("btnConfirmPickup").style.display = (mission.state === "ARRIVED_WAIT") ? "flex" : "none";
+      document.getElementById("btnResumePaused").style.display = (mission.state === "PAUSED") ? "flex" : "none";
+      if (mission.stop_on_qr != null) {
+        document.getElementById("chkStopOnQr").checked = !!mission.stop_on_qr;
+      }
+    }
+
+    const tl = document.getElementById("tagList");
+    const chips = [];
+    qrs.forEach(q => chips.push(`<span class="tag-chip qr">QR ${escHtml(q.station_name || q.text)}: ${Number(q.dist).toFixed(2)}m</span>`));
+    tags.forEach(t => chips.push(`<span class="tag-chip">#${t.id}: ${Number(t.dist).toFixed(2)}m</span>`));
+    tl.innerHTML = chips.length ? chips.join("") : `<span style="color:var(--muted);font-size:11px">QR / AprilTag: yo'q</span>`;
+
+    document.getElementById("dotEsp").className = "dot " + (e.connected ? "ok" : "bad");
+    document.getElementById("lblEsp").textContent = e.connected ? "ESP32: OK" : "ESP32: Yo'q";
+    document.getElementById("espPortBadge").textContent = e.port ? `${e.port} (${e.connected ? "ok" : e.error || "kutilmoqda"})` : "USB yo'q";
+    document.getElementById("vMotors").textContent = `L=${e.left || 0} R=${e.right || 0}`;
+
+    document.getElementById("dotGuard").className = "dot " + (g.enabled ? (g.scale === 0 ? "bad" : (g.scale < 1 ? "warn" : "ok")) : "");
+    document.getElementById("lblGuard").textContent = "Himoya: " + (g.enabled ? (g.scale === 0 ? "BLOK" : (g.scale < 1 ? "YAQIN" : "OCHIQ")) : "O'chiq");
+    document.getElementById("guardText").textContent = g.reason || "";
+    const gb = document.getElementById("guardBlockBanner");
+    if (st.slam && st.slam.nav_state === "DRIVING" && st.slam.blocked_sec > 0) {
+      document.getElementById("guardBlockMsg").textContent = st.slam.nav_hint || "To'siq: kutilmoqda";
+      gb.style.display = "block";
+    } else if (g.enabled && g.scale === 0) {
+      document.getElementById("guardBlockMsg").textContent = g.reason || "To'siq juda yaqin";
+      gb.style.display = "block";
+    } else {
+      gb.style.display = "none";
+    }
+
+    const sp = st.speech || {};
+    speechOn = !!sp.enabled;
+    const bSp = document.getElementById("btnSpeech");
+    bSp.textContent = "Ovoz: " + (speechOn ? "Yoqiq" : "O'chiq");
+    bSp.classList.toggle("active", speechOn);
+
+    if (st.calib) {
+      document.getElementById("calState").textContent = st.calib.running ? "Ishlamoqda..." : (st.calib.last_msg || "Tayyor");
+    }
+    if (e.log && e.log.length) {
+      document.getElementById("logBox").textContent = e.log.join("\n");
+    }
+  } catch (_) {}
+}
+
+refreshQrPreview();
+async function pollLoop() {
+  await pollState();
+  setTimeout(pollLoop, 380);
+}
+pollLoop();
+</script>
+</body>
+</html>
