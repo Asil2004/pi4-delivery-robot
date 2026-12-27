@@ -260,12 +260,12 @@ class StreetRobotServerTests(unittest.TestCase):
             self.assertEqual(code, 200, f"{route} failed with {code}")
             self.assertGreater(len(body), 50, f"{route} returned empty body")
 
-        # Verify /operator includes Locate Me and Sputnik layers
+        # Verify /operator includes Locate Me and Google Maps layers
         _, _, op_html = self.call("GET", "/operator")
         op_text = op_html.decode("utf-8")
         self.assertIn("btnLocateMe", op_text)
-        self.assertIn("World_Imagery", op_text)
-        self.assertIn("Gibrid (Sputnik + Nomlar)", op_text)
+        self.assertIn("mt{s}.google.com", op_text)
+        self.assertIn("Google Gibrid (Sputnik + Nomlar)", op_text)
 
 
 if __name__ == "__main__":
