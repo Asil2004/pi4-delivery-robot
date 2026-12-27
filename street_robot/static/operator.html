@@ -87,8 +87,8 @@
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px">
       <div style="font-size:12px;color:var(--muted)">Xaritaga bosib <b>A → oralig' nuqtalar → B</b> marshrut tuzing • Jami: <b id="routeDist">0 m</b> (<b id="routeCnt">0</b> nuqta)</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
-        <button id="btnLocateMe" title="Mening joylashuvimni ko'rsat">📍 Meni ko'rsat</button>
-        <button id="btnFocusRobot" title="Robotga o'tish">🎯 Robot</button>
+        <button id="btnFocusRobot" class="primary" title="Robot GPS nuqtasiga o'tish">🎯 Robotni ko'rsat</button>
+        <button id="btnLocateMe" title="Faqat GPS li 2-smartfon uchun">📍 Meni ko'rsat</button>
         <button id="btnUndoWp">↶ Bekor</button>
         <button id="btnClearWp">Tozalash</button>
         <button id="btnSendRoute" class="primary">Marshrutni Yuborish</button>
@@ -294,9 +294,13 @@ function updateUserLocation(pos, recenter = false) {
   }
   if (recenter || userFirstCenter) {
     userFirstCenter = false;
-    map.setView(ll, 18);
+    map.setView(ll, accuracy > 150 ? 13 : 18);
   }
-  setMapMsg(`Sizning joyingiz: ${latitude.toFixed(5)}, ${longitude.toFixed(5)} (±${Number(accuracy || 0).toFixed(0)} m)`);
+  if (Number(accuracy || 0) > 150) {
+    setMapMsg(`Bu qurilmada aniq GPS yo'q (±${Math.round(accuracy)} m, IP lokatsiya) — robot GPS idan foydalaning`, true);
+  } else {
+    setMapMsg(`Sizning joyingiz: ${latitude.toFixed(5)}, ${longitude.toFixed(5)} (±${Number(accuracy || 0).toFixed(0)} m)`);
+  }
 }
 
 function startLocateMe() {
@@ -331,21 +335,12 @@ function startLocateMe() {
 $("btnLocateMe").onclick = startLocateMe;
 $("btnFocusRobot").onclick = () => {
   if (lastRobotLatLng) {
-    map.setView(lastRobotLatLng, 18);
-    setMapMsg("Robotga yo'naltirildi");
+    map.setView(lastRobotLatLng, 19);
+    setMapMsg("Robot GPS nuqtasiga yo'naltirildi");
   } else {
     setMapMsg("Hali robot GPS koordinatasi kelmagan", true);
   }
 };
-
-// Silent one-shot locate on load if permission is already granted
-if ("geolocation" in navigator) {
-  navigator.geolocation.getCurrentPosition(
-    (pos) => updateUserLocation(pos, !lastRobotLatLng),
-    () => {},
-    { enableHighAccuracy: false, maximumAge: 60000, timeout: 4000 }
-  );
-}
 
 let waypoints = [];
 let wpMarkers = [];
@@ -539,7 +534,7 @@ function updateTelemetry(t) {
     if (!robotMarker) {
       robotMarker = L.marker([t.lat, t.lon], { icon: arrowIcon }).addTo(map);
       robotAccCircle = L.circle([t.lat, t.lon], { radius: Number(t.accuracy_m || 2), color: "#3fb950", weight: 1, fillOpacity: 0.12 }).addTo(map);
-      if (!userMarker) map.setView([t.lat, t.lon], 18);
+      map.setView([t.lat, t.lon], 19);
     } else {
       robotMarker.setLatLng([t.lat, t.lon]).setIcon(arrowIcon);
       robotAccCircle.setLatLng([t.lat, t.lon]).setRadius(Math.max(1, Number(t.accuracy_m || 2)));
