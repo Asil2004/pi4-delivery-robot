@@ -234,4 +234,32 @@ run("Vision-Veto blocks GPS drift into ariq and cliffRisk stops immediately", ()
   assert.equal(out.wz, 0);
 });
 
+run("Static ZUPT Lock freezes indoor drift and unlocks when moving", () => {
+  const kf = new GpsSmoother();
+  const base = { lat: 41.311081, lon: 69.240562 };
+  kf.updateFix(base.lat, base.lon, 8.0, 1000, true);
+
+  // 10 indoor multipath jumps at ±8 m while stationary MUST produce 0.00 m drift
+  for (let i = 1; i <= 10; i++) {
+    const j = offsetLatLon(base.lat, base.lon, i % 2 === 0 ? 12.0 : -12.0, 6.0);
+    kf.updateFix(j.lat, j.lon, 8.0, 1000 + i * 1000, true);
+  }
+  const locked = kf.getPose();
+  assert.equal(locked.zuptLocked, true);
+  assert.equal(haversineMeters(base.lat, base.lon, locked.lat, locked.lon), 0.0);
+
+  // Strictly much tighter fix (±2.0 m vs ±8.0 m) refines the locked coordinate
+  const better = offsetLatLon(base.lat, base.lon, 1.5, 0.0);
+  kf.updateFix(better.lat, better.lon, 2.0, 12000, true);
+  assert.ok(haversineMeters(base.lat, base.lon, kf.getPose().lat, kf.getPose().lon) > 0.5);
+
+  // Unlock when moving -> tracks new position normally
+  const moved = offsetLatLon(kf.getPose().lat, kf.getPose().lon, 2.0, 0.0);
+  const prevLat = kf.getPose().lat;
+  kf.updateFix(moved.lat, moved.lon, 2.5, 13000, false);
+  const unlocked = kf.getPose();
+  assert.equal(unlocked.zuptLocked, false);
+  assert.ok(unlocked.lat > prevLat, "must resume tracking when unlocked");
+});
+
 console.log("ALL JS NAV/FSM TESTS PASSED");

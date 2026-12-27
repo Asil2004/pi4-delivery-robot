@@ -218,6 +218,8 @@ let lastWzCmd = 0;
 let lastBetaDeg = 0;
 let lastGammaDeg = 0;
 let hasAbsoluteOrient = false;
+let motionEma = 0;
+let lastMotionMs = performance.now();
 let gpsWatchId = null;
 let lastGpsWallMs = 0;
 let gpsWatchdogTimer = null;
@@ -500,7 +502,8 @@ async function startSensorsAndCamera() {
           if (simMode) return;
           lastGpsWallMs = Date.now();
           const { latitude, longitude, accuracy, heading, speed } = pos.coords;
-          gpsSmoother.updateFix(latitude, longitude, accuracy, pos.timestamp || Date.now());
+          const isStillLocked = (performance.now() - lastMotionMs) > 1500;
+          gpsSmoother.updateFix(latitude, longitude, accuracy, pos.timestamp || Date.now(), isStillLocked);
           if (Number.isFinite(heading) && Number.isFinite(speed)) {
             fusion.updateGpsCog(heading, speed, accuracy);
           }
@@ -541,16 +544,29 @@ async function startSensorsAndCamera() {
     window.addEventListener("deviceorientationabsolute", (ev) => onOrient(ev, true), true);
     window.addEventListener("deviceorientation", (ev) => onOrient(ev, Boolean(ev.absolute)), true);
 
-    // 3D Gyroscope projected onto Earth vertical (works flat AND upright on robot mount!)
+    // 3D Gyroscope + accelerometer stillness detection for Static ZUPT Lock
     window.addEventListener("devicemotion", (ev) => {
       if (simMode) return;
       const now = performance.now();
       const dt = lastGyroMs ? (now - lastGyroMs) / 1000 : 0;
       lastGyroMs = now;
+
+      let mag = 0;
+      if (ev.acceleration && Number.isFinite(ev.acceleration.x)) {
+        mag = Math.hypot(ev.acceleration.x || 0, ev.acceleration.y || 0, ev.acceleration.z || 0);
+      } else if (ev.accelerationIncludingGravity && Number.isFinite(ev.accelerationIncludingGravity.x)) {
+        const ag = ev.accelerationIncludingGravity;
+        mag = Math.abs(Math.hypot(ag.x || 0, ag.y || 0, ag.z || 0) - 9.81);
+      }
+      motionEma = motionEma * 0.85 + mag * 0.15;
+      if (motionEma > 0.48) {
+        lastMotionMs = now;
+      }
+
       const rr = ev.rotationRate;
       if (rr && (typeof rr.alpha === "number" || typeof rr.beta === "number" || typeof rr.gamma === "number")) {
         const yawCwDps = computeWorldYawRateCwDps(rr.alpha, rr.beta, rr.gamma, lastBetaDeg, lastGammaDeg);
-        const isStill = Math.abs(lastSpeedCmd) < 0.01 && Math.abs(lastWzCmd) < 0.05;
+        const isStill = Math.abs(lastSpeedCmd) < 0.01 && Math.abs(lastWzCmd) < 0.05 && motionEma <= 0.48;
         fusion.calibrateStationaryGyro(yawCwDps, isStill);
         fusion.predictGyro(yawCwDps, dt);
       }
@@ -763,6 +779,9 @@ function tick() {
   );
   lastSpeedCmd = out.vx;
   lastWzCmd = out.wz;
+  if (Math.abs(out.vx) >= 0.01 || Math.abs(out.wz) >= 0.08) {
+    lastMotionMs = nowMs;
+  }
 
   if (simMode) {
     sim.stepKinematics(out.vx, out.wz, dtS);
@@ -814,8 +833,9 @@ function tick() {
   $("stReason").textContent = out.reason;
 
   const rawAcc = Number.isFinite(pose.rawAccuracyM) && pose.rawAccuracyM < 900 ? pose.rawAccuracyM : pose.accuracyM;
+  const lockIcon = (!simMode && pose.zuptLocked) ? "🔒 " : "";
   $("bGps").textContent = pose.initialized
-    ? (simMode ? `GPS ±${pose.accuracyM.toFixed(1)}m` : `GPS ±${pose.accuracyM.toFixed(1)}m (xom ±${rawAcc.toFixed(1)}m)`)
+    ? (simMode ? `GPS ±${pose.accuracyM.toFixed(1)}m` : `GPS ${lockIcon}±${pose.accuracyM.toFixed(1)}m (xom ±${rawAcc.toFixed(1)}m)`)
     : "GPS: kutilmoqda";
   $("bGps").className = "badge " + (pose.initialized && pose.accuracyM <= fsm.cfg.maxGpsAccuracyM ? "ok" : "err");
   $("bAi").textContent = simMode ? "AI: SIM" : `AI: ${vision.cocoStatus}`;

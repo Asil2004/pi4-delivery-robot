@@ -201,6 +201,8 @@ export class GpsSmoother {
     this.varM2 = 999.0 * 999.0;
     this.accuracyM = 999.0;
     this.rawAccuracyM = 999.0;
+    this.bestAccM = 999.0;
+    this.zuptLocked = false;
     this.rejectedCount = 0;
     this.consecutiveOutliers = 0;
     this.lastFixTs = 0;
@@ -215,6 +217,7 @@ export class GpsSmoother {
       this.accuracyM = Math.sqrt(Math.max(0.25, this.varM2));
       return;
     }
+    this.zuptLocked = false;
     const dist = speedMps * dtS;
     const rad = headingDeg * DEG2RAD;
     const next = offsetLatLon(this.lat, this.lon, dist * Math.cos(rad), dist * Math.sin(rad));
@@ -224,7 +227,7 @@ export class GpsSmoother {
     this.accuracyM = Math.sqrt(Math.max(0.25, this.varM2));
   }
 
-  updateFix(lat, lon, accuracyM, tsMs = Date.now()) {
+  updateFix(lat, lon, accuracyM, tsMs = Date.now(), isStationaryLocked = false) {
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) return this.getPose();
     const acc = Number.isFinite(accuracyM) && accuracyM > 0 ? accuracyM : 15.0;
     this.rawAccuracyM = acc;
@@ -234,10 +237,28 @@ export class GpsSmoother {
       this.lon = lon;
       this.varM2 = Math.max(0.25, acc * acc);
       this.accuracyM = Math.sqrt(this.varM2);
+      this.bestAccM = acc;
+      this.zuptLocked = Boolean(isStationaryLocked);
       this.lastFixTs = tsMs;
       this.consecutiveOutliers = 0;
       this.initialized = true;
       return this.getPose();
+    }
+
+    // Static ZUPT Lock: freeze coordinate while accelerometer + motors confirm stillness.
+    // Only refine position when a strictly much tighter GNSS fix arrives (or initial lock was >15 m).
+    if (isStationaryLocked) {
+      this.zuptLocked = true;
+      const significantlyBetter = acc < this.bestAccM * 0.78 || this.bestAccM > 15.0;
+      if (!significantlyBetter) {
+        this.lastFixTs = tsMs;
+        this.consecutiveOutliers = 0;
+        return this.getPose();
+      }
+      this.bestAccM = Math.min(this.bestAccM, acc);
+    } else {
+      this.zuptLocked = false;
+      this.bestAccM = Math.max(acc, this.bestAccM * 0.99);
     }
 
     const dtSinceFix = Math.max(0.0, (tsMs - this.lastFixTs) / 1000.0);
@@ -263,6 +284,7 @@ export class GpsSmoother {
       this.lon = lon;
       this.varM2 = Math.max(0.25, acc * acc);
       this.accuracyM = Math.sqrt(this.varM2);
+      this.bestAccM = acc;
       this.lastFixTs = tsMs;
       this.consecutiveOutliers = 0;
       return this.getPose();
@@ -275,6 +297,7 @@ export class GpsSmoother {
     this.lon = this.lon + K * (lon - this.lon);
     this.varM2 = Math.max(0.25, (1.0 - K) * this.varM2);
     this.accuracyM = Math.sqrt(this.varM2);
+    this.bestAccM = Math.min(this.bestAccM, acc);
     this.lastFixTs = tsMs;
     return this.getPose();
   }
@@ -286,6 +309,7 @@ export class GpsSmoother {
       lon: this.lon,
       accuracyM: this.accuracyM,
       rawAccuracyM: this.rawAccuracyM,
+      zuptLocked: this.zuptLocked,
       rejectedCount: this.rejectedCount,
       lastFixTs: this.lastFixTs,
     };
