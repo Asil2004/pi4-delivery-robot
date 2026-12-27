@@ -60,6 +60,7 @@ export class VisionEngine {
 
     this.colorThresh = 105;
     this.edgeThresh = 58;
+    this.minConf = 0.35;
 
     this.sectors = [100, 100, 100, 100, 100];
     this.detections = []; // { label, confidence, bbox:[x,y,w,h] norm 0..1, kind:'hazard'|'litter', source:'coco'|'blob' }
@@ -70,6 +71,12 @@ export class VisionEngine {
     this.cocoStatus = "yuklanmagan"; // yuklanmagan | yuklanmoqda | tayyor | oflayn
     this.cocoBusy = false;
     this.lastCocoMs = 0;
+  }
+
+  setMinConf(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return;
+    this.minConf = Math.max(0.15, Math.min(0.95, n));
   }
 
   async initCocoSsd() {
@@ -202,7 +209,7 @@ export class VisionEngine {
       this.cocoBusy = true;
       this.lastCocoMs = nowMs;
       this.aiCtx.drawImage(sourceEl, 0, 0, AI_W, AI_H);
-      this.cocoModel.detect(this.aiCanvas, 10, 0.28)
+      this.cocoModel.detect(this.aiCanvas, 10, this.minConf)
         .then((preds) => {
           const mapped = [];
           for (const p of preds) {
@@ -236,7 +243,7 @@ export class VisionEngine {
     }
 
     const allDets = [...(simExtraDetections || this.detections)];
-    if (!simExtraDetections && this.blobStreak >= 3 && this.lastBlobCandidate) {
+    if (!simExtraDetections && this.blobStreak >= 3 && this.lastBlobCandidate && this.lastBlobCandidate.confidence >= this.minConf) {
       allDets.push(this.lastBlobCandidate);
     }
 

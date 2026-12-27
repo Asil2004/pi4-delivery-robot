@@ -47,6 +47,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "supabase_key": "",
     "max_gps_accuracy_m": 12.0,
     "litter_pause_s": 1.2,
+    "litter_min_conf": 0.35,
     "obstacle_wait_s": 4.0,
     "max_linear_mps": 0.30,
     "max_angular_rads": 1.10,
@@ -287,6 +288,7 @@ def create_app(
                 "auth_required": bool(str(config.get("auth_token") or "").strip()),
                 "max_gps_accuracy_m": float(config.get("max_gps_accuracy_m", 12.0)),
                 "litter_pause_s": float(config.get("litter_pause_s", 1.2)),
+                "litter_min_conf": float(config.get("litter_min_conf", 0.35)),
                 "obstacle_wait_s": float(config.get("obstacle_wait_s", 4.0)),
                 "max_linear_mps": float(config.get("max_linear_mps", 0.30)),
                 "max_angular_rads": float(config.get("max_angular_rads", 1.10)),
@@ -427,6 +429,7 @@ def create_app(
             for num_key, lo, hi in [
                 ("max_gps_accuracy_m", 3.0, 50.0),
                 ("litter_pause_s", 0.3, 5.0),
+                ("litter_min_conf", 0.15, 0.95),
                 ("obstacle_wait_s", 1.0, 15.0),
                 ("max_linear_mps", 0.08, 0.40),
                 ("max_angular_rads", 0.30, 1.50),

@@ -136,6 +136,10 @@
           <label>Max tezlik (m/s)</label>
           <input id="cfgMaxVx" type="number" step="0.02" min="0.08" max="0.40" value="0.30">
         </div>
+        <div style="grid-column:span 2">
+          <label>Min chiqindi aniqligi: <b id="cfgMinConfLbl">35%</b></label>
+          <input id="cfgMinConf" type="range" min="15" max="95" step="5" value="35" style="width:100%;accent-color:#3fb950">
+        </div>
       </div>
       <button id="btnSaveLocalCfg" class="primary" style="margin-top:8px;width:100%">Saqlash va Qayta Ulash</button>
     </details>
@@ -186,6 +190,15 @@ $("cfgObsWait").value = fsm.cfg.obstacleWaitS;
 $("cfgMaxVx").value = fsm.cfg.maxLinearMps;
 
 const vision = new VisionEngine();
+const initMinConf = Number(saved.minConf ?? 0.35);
+vision.setMinConf(initMinConf);
+$("cfgMinConf").value = Math.round(initMinConf * 100);
+$("cfgMinConfLbl").textContent = `${Math.round(initMinConf * 100)}%`;
+$("cfgMinConf").oninput = () => {
+  const pct = Math.max(15, Math.min(95, Number($("cfgMinConf").value) || 35));
+  $("cfgMinConfLbl").textContent = `${pct}%`;
+  vision.setMinConf(pct / 100);
+};
 const sim = new SimWorld();
 
 let simMode = false;
@@ -359,6 +372,14 @@ function applyRemoteConfig(c) {
     maxLinearMps: Number(c.max_linear_mps ?? fsm.cfg.maxLinearMps),
     maxAngularRads: Number(c.max_angular_rads ?? fsm.cfg.maxAngularRads),
   });
+  if (c.litter_min_conf != null) {
+    const mc = Number(c.litter_min_conf);
+    if (Number.isFinite(mc)) {
+      vision.setMinConf(mc);
+      $("cfgMinConf").value = Math.round(mc * 100);
+      $("cfgMinConfLbl").textContent = `${Math.round(mc * 100)}%`;
+    }
+  }
 }
 
 function updateRelayBadge() {
@@ -905,10 +926,12 @@ $("btnSaveLocalCfg").onclick = () => {
   const litPause = Number($("cfgLitPause").value) || 1.2;
   const obsWait = Number($("cfgObsWait").value) || 4.0;
   const maxVx = Number($("cfgMaxVx").value) || 0.30;
+  const minConf = Math.max(0.15, Math.min(0.95, (Number($("cfgMinConf").value) || 35) / 100));
+  vision.setMinConf(minConf);
   fsm.updateConfig({ maxGpsAccuracyM: maxAcc, litterPauseS: litPause, obstacleWaitS: obsWait, maxLinearMps: maxVx });
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({ robotId, authToken, maxAcc, litPause, obsWait, maxVx }));
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ robotId, authToken, maxAcc, litPause, obsWait, maxVx, minConf }));
   connectRelay();
-  log("Sozlamalar saqlandi");
+  log(`Sozlamalar saqlandi (min chiqindi: ${Math.round(minConf * 100)}%)`);
 };
 
 connectRelay();

@@ -199,6 +199,7 @@
       <div><label>Chiqindi to'xtash (s)</label><input id="sLitPause" type="number" step="0.1" value="1.2"></div>
       <div><label>To'siq kutish (s)</label><input id="sObsWait" type="number" step="0.5" value="4.0"></div>
       <div><label>Max tezlik (m/s)</label><input id="sMaxVx" type="number" step="0.02" value="0.30"></div>
+      <div style="grid-column:span 2"><label>Min chiqindi aniqligi (%): <b id="sMinConfLbl">35%</b></label><input id="sMinConf" type="range" min="15" max="95" step="5" value="35" style="width:100%;accent-color:#3fb950"></div>
     </div>
   </div>
 </div>
@@ -627,7 +628,14 @@ function applyConfigUI(c) {
   $("sLitPause").value = c.litter_pause_s ?? 1.2;
   $("sObsWait").value = c.obstacle_wait_s ?? 4.0;
   $("sMaxVx").value = c.max_linear_mps ?? 0.30;
+  const mcPct = Math.round(Number(c.litter_min_conf ?? 0.35) * 100);
+  $("sMinConf").value = mcPct;
+  $("sMinConfLbl").textContent = `${mcPct}%`;
 }
+
+$("sMinConf").oninput = () => {
+  $("sMinConfLbl").textContent = `${$("sMinConf").value}%`;
+};
 
 // Settings modal
 $("btnOpenSettings").onclick = async () => {
@@ -647,6 +655,7 @@ $("btnSaveCfg").onclick = async () => {
     litter_pause_s: Number($("sLitPause").value),
     obstacle_wait_s: Number($("sObsWait").value),
     max_linear_mps: Number($("sMaxVx").value),
+    litter_min_conf: Number($("sMinConf").value) / 100,
   };
   if ($("sTgToken").value.trim()) payload.tg_bot_token = $("sTgToken").value.trim();
   if ($("sSbKey").value.trim()) payload.supabase_key = $("sSbKey").value.trim();

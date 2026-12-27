@@ -122,12 +122,14 @@ class StreetRobotServerTests(unittest.TestCase):
                 "tg_chat_id": "-100123456",
                 "supabase_url": "https://demo.supabase.co",
                 "supabase_key": "sb_secret_KEY_VALUE",
+                "litter_min_conf": 0.99,  # should clamp to 0.95
             },
         )
         self.assertEqual(code, 200)
         data = json.loads(raw)
         self.assertTrue(data["config"]["has_tg_token"])
         self.assertTrue(data["config"]["has_supabase"])
+        self.assertEqual(data["config"]["litter_min_conf"], 0.95)
         self.assertNotIn("ABCDEF_SECRET", raw.decode("utf-8"))
         self.assertNotIn("sb_secret_KEY_VALUE", raw.decode("utf-8"))
 
