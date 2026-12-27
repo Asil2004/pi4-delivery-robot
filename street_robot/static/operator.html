@@ -64,8 +64,7 @@
   .modal-bg { position:fixed; inset:0; background:rgba(0,0,0,0.72); display:none; align-items:center; justify-content:center; z-index:9999; padding:12px; }
   .modal-bg.show { display:flex; }
   .modal { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; max-width:460px; width:100%; max-height:92vh; overflow-y:auto; }
-  .user-dot { width:16px; height:16px; border-radius:50%; background:#2563eb; border:3px solid #fff; box-shadow:0 0 0 6px rgba(37,99,235,0.35); animation:pulseDot 1.8s infinite; }
-  @keyframes pulseDot { 0%{box-shadow:0 0 0 0 rgba(37,99,235,0.55);} 70%{box-shadow:0 0 0 14px rgba(37,99,235,0);} 100%{box-shadow:0 0 0 0 rgba(37,99,235,0);} }
+  .stream-tag { position:absolute; top:6px; right:6px; background:rgba(13,17,23,0.82); color:#7ee787; border:1px solid #238636; border-radius:999px; font-size:10px; font-weight:700; padding:2px 8px; }
 </style>
 </head>
 <body>
@@ -88,7 +87,6 @@
       <div style="font-size:12px;color:var(--muted)">Xaritaga bosib <b>A → oralig' nuqtalar → B</b> marshrut tuzing • Jami: <b id="routeDist">0 m</b> (<b id="routeCnt">0</b> nuqta)</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         <button id="btnFocusRobot" class="primary" title="Robot GPS nuqtasiga o'tish">🎯 Robotni ko'rsat</button>
-        <button id="btnLocateMe" title="Faqat GPS li 2-smartfon uchun">📍 Meni ko'rsat</button>
         <button id="btnUndoWp">↶ Bekor</button>
         <button id="btnClearWp">Tozalash</button>
         <button id="btnSendRoute" class="primary">Marshrutni Yuborish</button>
@@ -116,6 +114,7 @@
         <div class="cam-box">
           <video id="webrtcVideo" autoplay playsinline style="display:none"></video>
           <img id="liveImg" alt="Robot kamerasi kutilmoqda">
+          <span class="stream-tag" id="streamTag">MJPEG</span>
         </div>
         <div class="btn-row">
           <button id="btnWebrtc">WebRTC Jonli Video</button>
@@ -263,11 +262,6 @@ L.control.layers({
   "OpenStreetMap (Zaxira)": osmLayer,
 }, null, { position: "topright" }).addTo(map);
 
-// User location ("Meni ko'rsat")
-let userMarker = null;
-let userAccCircle = null;
-let userWatchId = null;
-let userFirstCenter = true;
 let lastRobotLatLng = null;
 
 function setMapMsg(txt, isErr = false) {
@@ -276,63 +270,6 @@ function setMapMsg(txt, isErr = false) {
   el.style.color = isErr ? "var(--red-t)" : "var(--green-t)";
 }
 
-function updateUserLocation(pos, recenter = false) {
-  const { latitude, longitude, accuracy } = pos.coords;
-  const ll = [latitude, longitude];
-  const icon = L.divIcon({
-    className: "",
-    html: '<div class="user-dot"></div>',
-    iconSize: [16, 16],
-    iconAnchor: [8, 8],
-  });
-  if (!userMarker) {
-    userMarker = L.marker(ll, { icon }).addTo(map).bindPopup("<b>Mening joylashuvim</b>");
-    userAccCircle = L.circle(ll, { radius: Math.max(2, accuracy || 5), color: "#3b82f6", weight: 1, fillOpacity: 0.14 }).addTo(map);
-  } else {
-    userMarker.setLatLng(ll);
-    userAccCircle.setLatLng(ll).setRadius(Math.max(2, accuracy || 5));
-  }
-  if (recenter || userFirstCenter) {
-    userFirstCenter = false;
-    map.setView(ll, accuracy > 150 ? 13 : 18);
-  }
-  if (Number(accuracy || 0) > 150) {
-    setMapMsg(`Bu qurilmada aniq GPS yo'q (±${Math.round(accuracy)} m, IP lokatsiya) — robot GPS idan foydalaning`, true);
-  } else {
-    setMapMsg(`Sizning joyingiz: ${latitude.toFixed(5)}, ${longitude.toFixed(5)} (±${Number(accuracy || 0).toFixed(0)} m)`);
-  }
-}
-
-function startLocateMe() {
-  if (!("geolocation" in navigator)) {
-    setMapMsg("Brauzer GPS ni qo'llab-quvvatlamaydi", true);
-    return;
-  }
-  $("btnLocateMe").classList.add("primary");
-  setMapMsg("Joylashuvingiz aniqlanmoqda...");
-  if (userMarker) {
-    map.setView(userMarker.getLatLng(), Math.max(map.getZoom(), 18));
-  }
-  if (userWatchId === null) {
-    userFirstCenter = true;
-    userWatchId = navigator.geolocation.watchPosition(
-      (pos) => updateUserLocation(pos, false),
-      (err) => {
-        $("btnLocateMe").classList.remove("primary");
-        setMapMsg("GPS ruxsati berilmadi yoki topilmadi: " + err.message, true);
-      },
-      { enableHighAccuracy: true, maximumAge: 2000, timeout: 12000 }
-    );
-  } else {
-    navigator.geolocation.getCurrentPosition(
-      (pos) => updateUserLocation(pos, true),
-      (err) => setMapMsg("GPS xato: " + err.message, true),
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
-  }
-}
-
-$("btnLocateMe").onclick = startLocateMe;
 $("btnFocusRobot").onclick = () => {
   if (lastRobotLatLng) {
     map.setView(lastRobotLatLng, 19);
@@ -556,22 +493,46 @@ function updateTelemetry(t) {
   }
 }
 
-// Camera refresh + optional WebRTC
-function refreshSnapshot() {
-  $("liveImg").src = `/api/robot/latest_frame.jpg?${tokenQuery()}&t=${Date.now()}`;
-}
-$("btnRefreshFrame").onclick = refreshSnapshot;
-
+// Live MJPEG stream + Auto-WebRTC P2P upgrade (with automatic fallback)
+const RTC_ICE_SERVERS = [
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:stun1.l.google.com:19302" },
+  { urls: "stun:stun2.l.google.com:19302" },
+];
 let pc = null;
+let webrtcActive = false;
+let autoWebrtcRequested = false;
+
+function startMjpeg() {
+  webrtcActive = false;
+  $("webrtcVideo").style.display = "none";
+  $("liveImg").style.display = "block";
+  $("liveImg").src = `/api/robot/mjpeg?${tokenQuery()}&t=${Date.now()}`;
+  $("streamTag").textContent = "MJPEG";
+  $("streamTag").style.color = "#e3b341";
+  $("streamTag").style.borderColor = "#9e6a03";
+}
+$("btnRefreshFrame").onclick = startMjpeg;
 $("btnWebrtc").onclick = () => sendCmd("REQUEST_WEBRTC");
+
 async function handleWebrtcSignal(msg) {
   if (msg.type === "offer" && msg.sdp) {
     if (pc) pc.close();
-    pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+    pc = new RTCPeerConnection({ iceServers: RTC_ICE_SERVERS });
     pc.ontrack = (ev) => {
+      webrtcActive = true;
       $("webrtcVideo").srcObject = ev.streams[0];
       $("webrtcVideo").style.display = "block";
       $("liveImg").style.display = "none";
+      $("liveImg").src = ""; // Pause MJPEG bandwidth when P2P WebRTC is live
+      $("streamTag").textContent = "WebRTC P2P";
+      $("streamTag").style.color = "#7ee787";
+      $("streamTag").style.borderColor = "#238636";
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc && (pc.connectionState === "failed" || pc.connectionState === "disconnected" || pc.connectionState === "closed")) {
+        if (webrtcActive) startMjpeg();
+      }
     };
     pc.onicecandidate = (ev) => {
       if (ev.candidate) {
@@ -599,6 +560,7 @@ async function handleWebrtcSignal(msg) {
 let es = null;
 function connectSse() {
   if (es) es.close();
+  autoWebrtcRequested = false;
   es = new EventSource(`/api/events/operator?${tokenQuery()}`);
   es.addEventListener("hello", (ev) => {
     const d = JSON.parse(ev.data);
@@ -609,9 +571,6 @@ function connectSse() {
   });
   es.addEventListener("presence", (ev) => updatePresence(JSON.parse(ev.data)));
   es.addEventListener("telemetry", (ev) => updateTelemetry(JSON.parse(ev.data)));
-  es.addEventListener("frame", () => {
-    if ($("webrtcVideo").style.display === "none") refreshSnapshot();
-  });
   es.addEventListener("litter_event", (ev) => upsertLitter(JSON.parse(ev.data)));
   es.addEventListener("litter_update", (ev) => upsertLitter(JSON.parse(ev.data)));
   es.addEventListener("webrtc_signal", (ev) => handleWebrtcSignal(JSON.parse(ev.data)));
@@ -621,6 +580,13 @@ function updatePresence(online) {
   const n = online?.robot || 0;
   $("bRobot").textContent = n > 0 ? "Robot: ONLINE" : "Robot: offline";
   $("bRobot").className = "badge " + (n > 0 ? "ok" : "warn");
+  if (n > 0 && !webrtcActive && !autoWebrtcRequested) {
+    autoWebrtcRequested = true;
+    sendCmd("REQUEST_WEBRTC");
+  } else if (n === 0) {
+    autoWebrtcRequested = false;
+    if (webrtcActive) startMjpeg();
+  }
 }
 
 async function loadInitialLitter() {
@@ -700,6 +666,7 @@ $("btnTestTg").onclick = async () => {
   $("cfgMsg").textContent = resp.ok ? "Telegram test xabar yuborildi ✓" : `Xato: ${d.error || resp.status}`;
 };
 
+startMjpeg();
 connectSse();
 loadInitialLitter();
 </script>

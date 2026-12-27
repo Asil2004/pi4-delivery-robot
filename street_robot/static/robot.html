@@ -449,20 +449,41 @@ async function startSensorsAndCamera() {
   }
 }
 
-// WebRTC optional low-latency camera publisher (snapshot fallback always active)
+// WebRTC low-latency P2P video (works for live camera AND sim canvas!)
+const RTC_ICE_SERVERS = [
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:stun1.l.google.com:19302" },
+  { urls: "stun:stun2.l.google.com:19302" },
+];
+
 async function startWebrtcOffer() {
   try {
-    const stream = $("camVideo").srcObject;
-    if (!stream || simMode) return;
+    let stream = null;
+    if (simMode && previewCanvas.captureStream) {
+      stream = previewCanvas.captureStream(12);
+    } else {
+      stream = $("camVideo").srcObject;
+    }
+    if (!stream) return;
     if (pc) pc.close();
-    pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
-    stream.getTracks().forEach((t) => pc.addTrack(t, stream));
+    pc = new RTCPeerConnection({ iceServers: RTC_ICE_SERVERS });
+    stream.getTracks().forEach((t) => {
+      const sender = pc.addTrack(t, stream);
+      if (t.kind === "video" && sender.getParameters && sender.setParameters) {
+        const params = sender.getParameters();
+        if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
+        params.encodings[0].maxBitrate = 250000;
+        params.encodings[0].maxFramerate = 15;
+        sender.setParameters(params).catch(() => {});
+      }
+    });
     pc.onicecandidate = (ev) => {
       if (ev.candidate) sendSignal({ type: "ice", candidate: ev.candidate });
     };
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
     sendSignal({ type: "offer", sdp: offer });
+    log("WebRTC P2P ulanish yuborildi");
   } catch (e) {
     log("WebRTC xato: " + e.message);
   }
@@ -489,6 +510,13 @@ function sendSignal(payload) {
 // Capture photo and enqueue to IndexedDB (always safe offline!)
 const previewCanvas = $("preview");
 const previewCtx = previewCanvas.getContext("2d");
+
+// Fast binary MJPEG upload canvas (320x240 JPEG, single in-flight backpressure)
+const streamCanvas = document.createElement("canvas");
+streamCanvas.width = 320;
+streamCanvas.height = 240;
+const streamCtx = streamCanvas.getContext("2d");
+let frameUploading = false;
 
 async function captureAndEnqueueLitter(capEvent) {
   const imageB64 = previewCanvas.toDataURL("image/jpeg", 0.78);
@@ -633,15 +661,25 @@ function tick() {
     }).catch(() => {});
   }
 
-  // Push lightweight camera snapshot (~1.2 FPS) for universal 4G operator viewing
-  if (sourceEl && (nowMs - lastFrameMs) > 850 && navigator.onLine && !sim.simulateOffline4G) {
+  // Fast binary JPEG stream upload (~8-9 FPS with single-in-flight backpressure)
+  if (sourceEl && !frameUploading && (nowMs - lastFrameMs) > 110 && navigator.onLine && !sim.simulateOffline4G) {
     lastFrameMs = nowMs;
-    const b64 = previewCanvas.toDataURL("image/jpeg", 0.50);
-    fetch("/api/robot/frame", {
-      method: "POST",
-      headers: authHeaders(true),
-      body: JSON.stringify({ robot_id: robotId, image_b64: b64 }),
-    }).catch(() => {});
+    frameUploading = true;
+    streamCtx.drawImage(previewCanvas, 0, 0, streamCanvas.width, streamCanvas.height);
+    streamCanvas.toBlob(
+      (blob) => {
+        if (!blob) { frameUploading = false; return; }
+        fetch(`/api/robot/frame_bin?${tokenQuery()}`, {
+          method: "POST",
+          headers: authToken ? { "Content-Type": "image/jpeg", "X-Auth-Token": authToken } : { "Content-Type": "image/jpeg" },
+          body: blob,
+        })
+          .catch(() => {})
+          .finally(() => { frameUploading = false; });
+      },
+      "image/jpeg",
+      0.42
+    );
   }
 
   requestAnimationFrame(tick);

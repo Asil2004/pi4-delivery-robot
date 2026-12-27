@@ -235,8 +235,19 @@ def create_app(
 
     latest_telemetry: dict[str, dict[str, Any]] = {}
     latest_frames: dict[str, tuple[bytes, float]] = {}
+    frame_seqs: dict[str, int] = {}
+    frame_waiters: dict[str, set[asyncio.Event]] = {}
     esp_cmds: dict[str, dict[str, Any]] = {}
     esp_aux_queues: dict[str, deque[str]] = {}
+
+    def _notify_frame(robot_id: str, jpg: bytes) -> None:
+        now = time.time()
+        with state_lock:
+            latest_frames[robot_id] = (jpg, now)
+            frame_seqs[robot_id] = frame_seqs.get(robot_id, 0) + 1
+            waiters = list(frame_waiters.get(robot_id, ()))
+        for ev in waiters:
+            ev.set()
 
     app.state.store = store
     app.state.config = config
@@ -638,11 +649,80 @@ def create_app(
             raise HTTPException(status_code=413, detail=str(exc))
         if not jpg:
             raise HTTPException(status_code=400, detail="Rasm bo'sh")
-        now = time.time()
-        with state_lock:
-            latest_frames[rid] = (jpg, now)
-        broker.publish(rid, "operator", "frame", {"robot_id": rid, "ts": now, "size": len(jpg)})
+        _notify_frame(rid, jpg)
         return {"ok": True, "size": len(jpg)}
+
+    @app.post("/api/robot/frame_bin")
+    async def upload_frame_bin(
+        request: Request,
+        robot_id: str | None = Query(default=None),
+        x_auth_token: str | None = Header(default=None),
+        token: str | None = Query(default=None),
+    ):
+        _check_auth(x_auth_token, token)
+        rid = _get_robot_id(robot_id)
+        jpg = await request.body()
+        if not jpg:
+            raise HTTPException(status_code=400, detail="Rasm bo'sh")
+        if len(jpg) > MAX_FRAME_BYTES:
+            raise HTTPException(status_code=413, detail=f"Rasm hajmi juda katta ({len(jpg)} > {MAX_FRAME_BYTES} bayt)")
+        _notify_frame(rid, jpg)
+        return {"ok": True, "size": len(jpg)}
+
+    @app.get("/api/robot/mjpeg")
+    async def mjpeg_stream(
+        request: Request,
+        robot_id: str | None = Query(default=None),
+        x_auth_token: str | None = Header(default=None),
+        token: str | None = Query(default=None),
+    ):
+        _check_auth(x_auth_token, token)
+        rid = _get_robot_id(robot_id)
+
+        async def _gen():
+            ev = asyncio.Event()
+            with state_lock:
+                frame_waiters.setdefault(rid, set()).add(ev)
+                last_seq = -1
+            try:
+                while True:
+                    if await request.is_disconnected():
+                        break
+                    with state_lock:
+                        cur_seq = frame_seqs.get(rid, 0)
+                        item = latest_frames.get(rid)
+                    if item and cur_seq != last_seq:
+                        last_seq = cur_seq
+                        jpg = item[0]
+                        yield (
+                            b"--frame\r\n"
+                            b"Content-Type: image/jpeg\r\n"
+                            + f"Content-Length: {len(jpg)}\r\n\r\n".encode("ascii")
+                            + jpg
+                            + b"\r\n"
+                        )
+                    ev.clear()
+                    try:
+                        await asyncio.wait_for(ev.wait(), timeout=15.0)
+                    except asyncio.TimeoutError:
+                        continue
+            finally:
+                with state_lock:
+                    bucket = frame_waiters.get(rid)
+                    if bucket:
+                        bucket.discard(ev)
+                        if not bucket:
+                            frame_waiters.pop(rid, None)
+
+        return StreamingResponse(
+            _gen(),
+            media_type="multipart/x-mixed-replace; boundary=frame",
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                "Pragma": "no-cache",
+                "X-Accel-Buffering": "no",
+            },
+        )
 
     @app.get("/api/robot/latest_frame.jpg")
     async def get_latest_frame(
