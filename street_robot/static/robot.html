@@ -670,9 +670,50 @@ let idleLitterLastMs = 0;
 let idleLitterLastLabel = "";
 let idleLitterLastPos = null;
 
+// Sharp 640x480 capture canvas with optional 2x zoomed litter inset for crystal-clear Telegram photos
+const captureCanvas = document.createElement("canvas");
+captureCanvas.width = 640;
+captureCanvas.height = 480;
+const captureCtx = captureCanvas.getContext("2d");
+
 async function captureAndEnqueueLitter(capEvent) {
-  // Compact JPEG (~25-35 KB) so 100+ offline photos fit effortlessly in IndexedDB
-  const imageB64 = previewCanvas.toDataURL("image/jpeg", 0.68);
+  const cw = captureCanvas.width;
+  const ch = captureCanvas.height;
+  const liveEl = simMode ? sim.canvas : ($("camVideo").readyState >= 2 ? $("camVideo") : previewCanvas);
+  captureCtx.drawImage(liveEl, 0, 0, cw, ch);
+
+  const stamp = `${capEvent.lat ? capEvent.lat.toFixed(5) : "--"}, ${capEvent.lon ? capEvent.lon.toFixed(5) : "--"} ±${capEvent.accuracyM < 900 ? Number(capEvent.accuracyM).toFixed(1) : "-"}m | ${Number(capEvent.headingDeg || 0).toFixed(0)}°`;
+  vision.drawOverlay(captureCtx, cw, ch, lastAnalysis, stamp);
+
+  // Add crisp 2x zoomed inset of the detected litter item (top-right corner)
+  const bbox = capEvent.bbox || lastAnalysis?.litterCandidate?.bbox || null;
+  if (bbox && liveEl && liveEl.videoWidth !== 0) {
+    const srcW = liveEl.videoWidth || liveEl.width || cw;
+    const srcH = liveEl.videoHeight || liveEl.height || ch;
+    const [bx, by, bw, bh] = bbox;
+    const padX = Math.max(0.06, bw * 0.55);
+    const padY = Math.max(0.06, bh * 0.55);
+    const sx = Math.max(0, (bx - padX) * srcW);
+    const sy = Math.max(0, (by - padY) * srcH);
+    const sw = Math.min(srcW - sx, (bw + padX * 2) * srcW);
+    const sh = Math.min(srcH - sy, (bh + padY * 2) * srcH);
+    if (sw > 8 && sh > 8) {
+      const iw = 156, ih = 117;
+      const ix = cw - iw - 10, iy = 32;
+      captureCtx.fillStyle = "rgba(0,0,0,0.8)";
+      captureCtx.fillRect(ix - 3, iy - 3, iw + 6, ih + 22);
+      captureCtx.drawImage(liveEl, sx, sy, sw, sh, ix, iy, iw, ih);
+      captureCtx.strokeStyle = capEvent.source === "ariq" ? "#38bdf8" : "#fadb14";
+      captureCtx.lineWidth = 2;
+      captureCtx.strokeRect(ix, iy, iw, ih);
+      captureCtx.fillStyle = "#fff";
+      captureCtx.font = "bold 11px sans-serif";
+      captureCtx.textAlign = "center";
+      captureCtx.fillText(`ZOOM: ${capEvent.label}`, ix + iw / 2, iy + ih + 14);
+    }
+  }
+
+  const imageB64 = captureCanvas.toDataURL("image/jpeg", 0.72);
   const report = {
     id: `lit_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     robot_id: robotId,
@@ -801,9 +842,10 @@ function tick() {
     if (cand) {
       idleLitterStreak += 1;
       const movedFar = (idleLitterLastPos && pose.initialized)
-        ? haversineMeters(idleLitterLastPos.lat, idleLitterLastPos.lon, pose.lat, pose.lon) >= 3.0
+        ? haversineMeters(idleLitterLastPos.lat, idleLitterLastPos.lon, pose.lat, pose.lon) >= 2.5
         : false;
-      const cooldownOk = (nowMs - idleLitterLastMs) >= 10000 || cand.label !== idleLitterLastLabel || movedFar;
+      // Unified 10 s cooldown at the same spot regardless of label flicker!
+      const cooldownOk = (nowMs - idleLitterLastMs) >= 10000 || movedFar;
       if (idleLitterStreak >= 2 && cooldownOk) {
         idleLitterStreak = 0;
         idleLitterLastMs = nowMs;
@@ -817,6 +859,7 @@ function tick() {
           label: cand.label,
           confidence: cand.confidence,
           source: cand.source || "auto_idle",
+          bbox: cand.bbox || null,
         });
         log(`Avto-Bot: ${cand.label} (${Math.round((cand.confidence || 0) * 100)}%) yuborildi!`);
       }

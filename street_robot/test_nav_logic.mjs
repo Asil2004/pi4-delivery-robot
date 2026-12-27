@@ -13,6 +13,7 @@ import {
   offsetLatLon,
   wrapDeg180,
 } from "./static/js/nav_engine.js";
+import { analyzeFramePixels } from "./static/js/vision_engine.js";
 import { MissionController, STATE } from "./static/js/mission_fsm.js";
 
 function run(name, fn) {
@@ -260,6 +261,56 @@ run("Static ZUPT Lock freezes indoor drift and unlocks when moving", () => {
   const unlocked = kf.getPose();
   assert.equal(unlocked.zuptLocked, false);
   assert.ok(unlocked.lat > prevLat, "must resume tracking when unlocked");
+});
+
+run("vision detects ariq bottle, bright wrapper, suppresses empty concrete & car wheel", () => {
+  const w = 160, h = 120;
+  const makeFrame = (r, g, b) => {
+    const arr = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h * 4; i += 4) {
+      arr[i] = r; arr[i + 1] = g; arr[i + 2] = b; arr[i + 3] = 255;
+    }
+    return arr;
+  };
+  const fillRect = (arr, x0, y0, x1, y1, r, g, b) => {
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const i = (y * w + x) * 4;
+        arr[i] = r; arr[i + 1] = g; arr[i + 2] = b; arr[i + 3] = 255;
+      }
+    }
+  };
+
+  // 1) Empty concrete -> ZERO false positives
+  const empty = makeFrame(165, 162, 158);
+  const rEmpty = analyzeFramePixels(empty, w, h, { r: 165, g: 162, b: 158 }, { minConf: 0.35 }, []);
+  assert.equal(rEmpty.groundBlob, null);
+  assert.equal(rEmpty.ariqBlob, null);
+
+  // 2) Teal plastic bottle inside dark concrete ariq -> ariq_chiqindi detected!
+  const ariq = makeFrame(170, 166, 160);
+  fillRect(ariq, 30, 48, 90, 96, 18, 18, 22);       // dark trench
+  fillRect(ariq, 56, 62, 68, 76, 40, 195, 185);     // teal plastic bottle inside ariq
+  const rAriq = analyzeFramePixels(ariq, w, h, { r: 170, g: 166, b: 160 }, { minConf: 0.35 }, []);
+  assert.ok(rAriq.ariqBlob !== null, "expected ariq_chiqindi inside dark trench");
+  assert.equal(rAriq.ariqBlob.label, "ariq_chiqindi");
+
+  // 3) Dark wrapper overlapping a car HAZARD box -> suppressed!
+  const carScene = makeFrame(165, 162, 158);
+  fillRect(carScene, 60, 62, 74, 72, 30, 30, 35);
+  const rWithCar = analyzeFramePixels(carScene, w, h, { r: 165, g: 162, b: 158 }, { minConf: 0.35 }, [
+    { label: "car", kind: "hazard", confidence: 0.9, bbox: [0.30, 0.42, 0.30, 0.35], source: "coco" },
+  ]);
+  assert.equal(rWithCar.groundBlob, null, "blob inside car hazard must be suppressed");
+  assert.equal(rWithCar.ariqBlob, null, "ariq blob inside car hazard must be suppressed");
+
+  // 4) High-contrast white/dark wrapper packet on concrete -> chiqindi_obyekt detected!
+  const wrapper = makeFrame(165, 162, 158);
+  fillRect(wrapper, 76, 62, 86, 68, 245, 245, 242);
+  fillRect(wrapper, 78, 63, 83, 66, 28, 28, 35);
+  const rWrap = analyzeFramePixels(wrapper, w, h, { r: 165, g: 162, b: 158 }, { minConf: 0.35 }, []);
+  assert.ok(rWrap.groundBlob !== null, "expected chiqindi_obyekt on printed packet");
+  assert.equal(rWrap.groundBlob.label, "chiqindi_obyekt");
 });
 
 console.log("ALL JS NAV/FSM TESTS PASSED");
