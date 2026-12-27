@@ -61,6 +61,7 @@
         <span class="badge" id="bGps">GPS: --</span>
         <span class="badge" id="bQueue">Navbat: 0</span>
         <span class="badge" id="bAi">AI: --</span>
+        <span class="badge" id="bFps">FPS: --</span>
         <span class="badge" id="bWake">Ekran: --</span>
       </div>
     </div>
@@ -82,9 +83,10 @@
     <button id="btnInstallPwa" class="primary" style="display:none;width:100%;margin-top:6px">📲 Ilovani O'rnatish (PWA)</button>
     <div class="btn-row-3" style="margin-top:6px">
       <button id="btnSimToggle">Stol Simulyatsiyasi</button>
-      <button id="btnCalib">Yo'lni Kalibrovka</button>
+      <button id="btnAutoBot" class="success">Avto-Bot: ON</button>
       <button id="btnTestLitter" class="warn">Test Chiqindi Rasm</button>
     </div>
+    <button id="btnCalib" style="width:100%;margin-top:6px">Yo'lni Kalibrovka</button>
     <div class="sim-panel" id="simPanel">
       <button id="btnSimStart" class="success" style="flex:1">SIM START (A→B)</button>
       <button id="btnSimObs" style="flex:1">Odam Qo'yish</button>
@@ -149,6 +151,7 @@
 import {
   HeadingFusion,
   GpsSmoother,
+  haversineMeters,
   offsetLatLon,
   computeTiltCompensatedHeading,
   computeWorldYawRateCwDps,
@@ -479,9 +482,13 @@ async function startSensorsAndCamera() {
     sensorsActive = true;
     $("btnSensors").textContent = "Kamera va Sensorlar FAOL";
     log("Kamera, GPS, Kompas va Giroskop yoqildi");
+    if (relayOnline && !simMode) {
+      startWebrtcOffer();
+    }
     vision.initCocoSsd().then(() => {
       $("bAi").textContent = `AI: ${vision.cocoStatus}`;
       $("bAi").className = "badge " + (vision.cocoStatus === "tayyor" ? "ok" : "warn");
+      log(`COCO-SSD holati: ${vision.cocoStatus}`);
     });
   } catch (err) {
     log("Sensor/Kamera xatosi: " + err.message);
@@ -550,12 +557,25 @@ function sendSignal(payload) {
 const previewCanvas = $("preview");
 const previewCtx = previewCanvas.getContext("2d");
 
-// Fast binary MJPEG upload canvas (320x240 JPEG, single in-flight backpressure)
+// Fast binary MJPEG upload canvas (280x210 JPEG, single in-flight backpressure)
 const streamCanvas = document.createElement("canvas");
-streamCanvas.width = 320;
-streamCanvas.height = 240;
+streamCanvas.width = 280;
+streamCanvas.height = 210;
 const streamCtx = streamCanvas.getContext("2d");
 let frameUploading = false;
+
+// Vision throttling (~10 Hz) + FPS meter + Auto-Bot idle reporting state
+let lastVisionMs = 0;
+let lastAnalysis = { sectors: [100, 100, 100, 100, 100], hasHazard: false, litterCandidate: null, detections: [], cocoReady: false };
+let fpsFrames = 0;
+let fpsWindowMs = performance.now();
+let currentFps = 0;
+
+let autoLitterReport = true;
+let idleLitterStreak = 0;
+let idleLitterLastMs = 0;
+let idleLitterLastLabel = "";
+let idleLitterLastPos = null;
 
 async function captureAndEnqueueLitter(capEvent) {
   const imageB64 = previewCanvas.toDataURL("image/jpeg", 0.78);
@@ -583,8 +603,9 @@ function tick() {
   const dtS = Math.min(0.25, Math.max(0.01, (nowMs - lastLoopMs) / 1000));
   lastLoopMs = nowMs;
 
-  let analysis = { sectors: [100, 100, 100, 100, 100], hasHazard: false, litterCandidate: null, detections: [] };
+  let analysis = lastAnalysis;
   let sourceEl = null;
+  let ranVisionThisTick = false;
 
   if (simMode) {
     const simFrame = sim.renderCameraFrame();
@@ -595,10 +616,28 @@ function tick() {
       litterCandidate: simFrame.detections.find((d) => d.kind === "litter") || null,
       detections: simFrame.detections,
       cocoStatus: "sim",
+      cocoReady: true,
     };
+    lastAnalysis = analysis;
+    ranVisionThisTick = true;
   } else if (sensorsActive && $("camVideo").readyState >= 2) {
     sourceEl = $("camVideo");
-    analysis = vision.analyze(sourceEl);
+    if ((nowMs - lastVisionMs) >= 100) {
+      lastVisionMs = nowMs;
+      analysis = vision.analyze(sourceEl);
+      lastAnalysis = analysis;
+      ranVisionThisTick = true;
+    }
+  }
+
+  // FPS counter
+  fpsFrames += 1;
+  if ((nowMs - fpsWindowMs) >= 1000) {
+    currentFps = Math.round((fpsFrames * 1000) / (nowMs - fpsWindowMs));
+    fpsFrames = 0;
+    fpsWindowMs = nowMs;
+    $("bFps").textContent = `FPS: ${currentFps}`;
+    $("bFps").className = "badge " + (currentFps >= 18 ? "ok" : currentFps >= 10 ? "warn" : "err");
   }
 
   // Draw preview frame
@@ -655,6 +694,37 @@ function tick() {
     captureAndEnqueueLitter(out.captureLitter);
   }
 
+  // Auto-Bot reporting in IDLE / PAUSED / MANUAL / SAFETY_STOP (hand-carry test mode!)
+  const inAutoNav = (out.state === STATE.NAVIGATING || out.state === STATE.LITTER_PAUSE);
+  if (autoLitterReport && !inAutoNav && ranVisionThisTick && sourceEl) {
+    const cand = analysis.litterCandidate;
+    if (cand) {
+      idleLitterStreak += 1;
+      const movedFar = (idleLitterLastPos && pose.initialized)
+        ? haversineMeters(idleLitterLastPos.lat, idleLitterLastPos.lon, pose.lat, pose.lon) >= 3.0
+        : false;
+      const cooldownOk = (nowMs - idleLitterLastMs) >= 10000 || cand.label !== idleLitterLastLabel || movedFar;
+      if (idleLitterStreak >= 2 && cooldownOk) {
+        idleLitterStreak = 0;
+        idleLitterLastMs = nowMs;
+        idleLitterLastLabel = cand.label;
+        idleLitterLastPos = pose.initialized ? { lat: pose.lat, lon: pose.lon } : null;
+        captureAndEnqueueLitter({
+          lat: pose.initialized ? pose.lat : 0.0,
+          lon: pose.initialized ? pose.lon : 0.0,
+          accuracyM: pose.initialized ? pose.accuracyM : 99.0,
+          headingDeg: pose.headingDeg ?? 0.0,
+          label: cand.label,
+          confidence: cand.confidence,
+          source: cand.source || "auto_idle",
+        });
+        log(`Avto-Bot: ${cand.label} (${Math.round((cand.confidence || 0) * 100)}%) yuborildi!`);
+      }
+    } else {
+      idleLitterStreak = 0;
+    }
+  }
+
   // UI readout
   $("stName").textContent = out.state;
   $("stName").style.color = out.state === STATE.SAFETY_STOP ? "var(--red-t)" :
@@ -709,8 +779,8 @@ function tick() {
     }).catch(() => {});
   }
 
-  // Fast binary JPEG stream upload (~8-9 FPS with single-in-flight backpressure)
-  if (sourceEl && !frameUploading && (nowMs - lastFrameMs) > 110 && navigator.onLine && !sim.simulateOffline4G) {
+  // Fast binary JPEG stream upload (~10 FPS with single-in-flight backpressure)
+  if (sourceEl && !frameUploading && (nowMs - lastFrameMs) > 90 && navigator.onLine && !sim.simulateOffline4G) {
     lastFrameMs = nowMs;
     frameUploading = true;
     streamCtx.drawImage(previewCanvas, 0, 0, streamCanvas.width, streamCanvas.height);
@@ -726,7 +796,7 @@ function tick() {
           .finally(() => { frameUploading = false; });
       },
       "image/jpeg",
-      0.42
+      0.45
     );
   }
 
@@ -749,6 +819,12 @@ $("btnBle").onclick = async () => {
 };
 
 $("btnSensors").onclick = startSensorsAndCamera;
+$("btnAutoBot").onclick = () => {
+  autoLitterReport = !autoLitterReport;
+  $("btnAutoBot").classList.toggle("success", autoLitterReport);
+  $("btnAutoBot").textContent = autoLitterReport ? "Avto-Bot: ON" : "Avto-Bot: OFF";
+  log(autoLitterReport ? "Avto-Bot (qo'lda sinashda ham botga yuborish) ON" : "Avto-Bot OFF");
+};
 $("btnCalib").onclick = () => {
   const ok = vision.calibrateRoad(simMode ? sim.canvas : $("camVideo"));
   log(ok ? "Yo'l rangi kalibrovka qilindi" : "Kamera hali tayyor emas");

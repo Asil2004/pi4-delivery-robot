@@ -12,11 +12,16 @@ const HAZARD_CLASSES = new Set([
 
 const LITTER_CLASSES = new Set([
   "bottle", "cup", "wine glass", "bowl", "banana", "apple", "orange",
-  "backpack", "handbag", "suitcase", "book", "umbrella", "sports ball",
+  "sandwich", "donut", "cake", "backpack", "handbag", "suitcase", "book",
+  "umbrella", "sports ball", "cell phone", "mouse", "remote", "vase",
+  "scissors", "toothbrush", "fork", "knife", "spoon", "frisbee",
+  "teddy bear", "clock", "tie",
 ]);
 
 const ANALYZE_W = 160;
 const ANALYZE_H = 120;
+const AI_W = 320;
+const AI_H = 240;
 const NUM_SECTORS = 5;
 
 function loadExternalScript(src) {
@@ -41,6 +46,12 @@ export class VisionEngine {
     this.canvas.width = ANALYZE_W;
     this.canvas.height = ANALYZE_H;
     this.ctx = this.canvas.getContext("2d", { willReadFrequently: true });
+
+    // Dedicated higher-res canvas for COCO-SSD small litter accuracy
+    this.aiCanvas = document.createElement("canvas");
+    this.aiCanvas.width = AI_W;
+    this.aiCanvas.height = AI_H;
+    this.aiCtx = this.aiCanvas.getContext("2d");
 
     this.refR = 115;
     this.refG = 118;
@@ -70,6 +81,14 @@ export class VisionEngine {
       }
       if (!window.cocoSsd) {
         await loadExternalScript("https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js");
+      }
+      if (window.tf && window.tf.setBackend) {
+        try {
+          await window.tf.setBackend("webgl");
+          await window.tf.ready();
+        } catch (_e) {
+          await window.tf.ready().catch(() => {});
+        }
       }
       this.cocoModel = await window.cocoSsd.load({ base: "lite_mobilenet_v2" });
       this.cocoStatus = "tayyor";
@@ -177,19 +196,20 @@ export class VisionEngine {
       if (this.blobStreak === 0) this.lastBlobCandidate = null;
     }
 
-    // Trigger async COCO-SSD inference (~every 450 ms) without blocking UI
+    // Trigger async COCO-SSD inference on 320x240 canvas (~every 850 ms) without starving FPS
     const nowMs = performance.now();
-    if (this.cocoModel && !this.cocoBusy && (nowMs - this.lastCocoMs) > 450) {
+    if (this.cocoModel && !this.cocoBusy && (nowMs - this.lastCocoMs) > 850) {
       this.cocoBusy = true;
       this.lastCocoMs = nowMs;
-      this.cocoModel.detect(this.canvas, 8, 0.42)
+      this.aiCtx.drawImage(sourceEl, 0, 0, AI_W, AI_H);
+      this.cocoModel.detect(this.aiCanvas, 10, 0.28)
         .then((preds) => {
           const mapped = [];
           for (const p of preds) {
             const [bx, by, bw, bh] = p.bbox;
-            const norm = [bx / ANALYZE_W, by / ANALYZE_H, bw / ANALYZE_W, bh / ANALYZE_H];
+            const norm = [bx / AI_W, by / AI_H, bw / AI_W, bh / AI_H];
             const bottomY = norm[1] + norm[3];
-            if (HAZARD_CLASSES.has(p.class) && bottomY > 0.38) {
+            if (HAZARD_CLASSES.has(p.class) && bottomY > 0.35) {
               mapped.push({
                 label: p.class,
                 confidence: p.score,
@@ -197,7 +217,7 @@ export class VisionEngine {
                 kind: "hazard",
                 source: "coco",
               });
-            } else if (LITTER_CLASSES.has(p.class) && bottomY > 0.46) {
+            } else if (LITTER_CLASSES.has(p.class) && bottomY > 0.28) {
               mapped.push({
                 label: p.class,
                 confidence: p.score,
@@ -230,7 +250,7 @@ export class VisionEngine {
       if (d.kind === "hazard" && cx > 0.22 && cx < 0.78 && bottomY > 0.56) {
         hasHazard = true;
       }
-      if (d.kind === "litter" && bottomY > 0.52) {
+      if (d.kind === "litter" && bottomY > 0.28) {
         if (!litterCandidate || d.confidence > litterCandidate.confidence) {
           litterCandidate = d;
         }
@@ -243,6 +263,7 @@ export class VisionEngine {
       litterCandidate,
       detections: allDets,
       cocoStatus: this.cocoStatus,
+      cocoReady: Boolean(this.cocoModel),
     };
   }
 
