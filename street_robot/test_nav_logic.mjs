@@ -204,4 +204,34 @@ run("3D tilt-compensated compass and gyro work both flat and upright", () => {
   assert.ok(Math.abs(computeWorldYawRateCwDps(0, 0, 15, 90, 0) - (-15)) < 0.1);
 });
 
+run("Vision-Veto blocks GPS drift into ariq and cliffRisk stops immediately", () => {
+  const fsm = new MissionController({ sideSafePct: 62, nearStopPct: 58 });
+  const a = { lat: 41.311081, lon: 69.240562, name: "A" };
+  // Target is due EAST (90 deg) while robot faces NORTH (0 deg) -> GPS demands RIGHT turn (wz < 0)
+  const b = offsetLatLon(a.lat, a.lon, 0, 30);
+  fsm.setRoute([a, { ...b, name: "B" }]);
+  fsm.start(0);
+
+  const pose = { initialized: true, lat: a.lat, lon: a.lon, accuracyM: 3.0, headingDeg: 0 };
+  // Right edge is ariq/grass ([20, 25]), left & center are safe sidewalk ([90, 92, 88])
+  let out = fsm.step({ pose, sectors: [90, 92, 88, 25, 20], hasHazard: false, bleConnected: true, relayOnline: true }, 0.1);
+  assert.equal(out.state, STATE.NAVIGATING);
+  assert.ok(out.wz >= 0, `expected Vision-Veto to block right turn into ariq, got wz=${out.wz}`);
+
+  // Cliff / ariq lip straight ahead -> immediate stop
+  out = fsm.step({ pose, sectors: [85, 85, 85, 85, 85], cliffRisk: true, nearFreePct: 35, bleConnected: true, relayOnline: true }, 0.1);
+  assert.equal(out.state, STATE.OBSTACLE_WAIT);
+  assert.equal(out.vx, 0);
+  assert.equal(out.wz, 0);
+
+  // Narrow sidewalk blocked on BOTH sides -> refuses to steer off sidewalk even after 4 s wait!
+  const narrow = { pose, sectors: [25, 30, 20, 25, 20], hasHazard: false, bleConnected: true, relayOnline: true };
+  for (let i = 0; i < 45; i++) {
+    out = fsm.step(narrow, 0.1);
+  }
+  assert.equal(out.state, STATE.OBSTACLE_WAIT);
+  assert.equal(out.vx, 0);
+  assert.equal(out.wz, 0);
+});
+
 console.log("ALL JS NAV/FSM TESTS PASSED");

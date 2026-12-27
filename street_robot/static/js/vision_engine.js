@@ -152,6 +152,14 @@ export class VisionEngine {
     const totCnt = new Int32Array(NUM_SECTORS);
     const anomalyMask = new Uint8Array(ANALYZE_W * ANALYZE_H);
 
+    // Near-field bumper strip (y = 78%..98%, x = 24%..76%) for ariq / curb drop-off
+    const nearY0 = Math.floor(ANALYZE_H * 0.78);
+    const nearX0 = Math.floor(ANALYZE_W * 0.24);
+    const nearX1 = Math.floor(ANALYZE_W * 0.76);
+    let nearFreeCnt = 0;
+    let nearTotCnt = 0;
+    let darkVoidCnt = 0;
+
     // Shadow-tolerant color distance (blend absolute RGB diff + chromaticity diff)
     const refSum = Math.max(1, this.refR + this.refG + this.refB);
     const refCr = this.refR / refSum;
@@ -165,16 +173,23 @@ export class VisionEngine {
         const sum = Math.max(1, r + g + b);
         const chromaDist = (Math.abs(r / sum - refCr) + Math.abs(g / sum - refCg)) * 280;
 
-        // Horizontal edge magnitude
+        // 2D edge magnitude (catches BOTH vertical obstacles & horizontal ariq/curb lips!)
         const idxL = (y * ANALYZE_W + (x - 1)) * 4;
         const idxR = (y * ANALYZE_W + (x + 1)) * 4;
+        const idxU = ((y - 1) * ANALYZE_W + x) * 4;
+        const idxD = ((y + 1) * ANALYZE_W + x) * 4;
         const lumaL = (img[idxL] + img[idxL + 1] + img[idxL + 2]) / 3;
         const lumaR = (img[idxR] + img[idxR + 1] + img[idxR + 2]) / 3;
-        const edge = Math.abs(lumaR - lumaL);
+        const lumaU = (img[idxU] + img[idxU + 1] + img[idxU + 2]) / 3;
+        const lumaD = (img[idxD] + img[idxD + 1] + img[idxD + 2]) / 3;
+        const edgeX = Math.abs(lumaR - lumaL);
+        const edgeY = Math.abs(lumaD - lumaU);
+        const edge = Math.max(edgeX, edgeY * 1.15);
 
-        // Allow moderate shadows on same chromaticity surface
-        const isShadowSameSurface = chromaDist < 36 && edge < 34 && sum > 75 && sum < refSum * 1.15;
-        const isObstacle = !isShadowSameSurface && (rgbDist > this.colorThresh || edge > this.edgeThresh);
+        // Dark-void guard: never treat very dark holes/ditches (sum < 120 when road is bright) as harmless shadow
+        const isDarkVoid = sum < 120 && refSum > 190;
+        const isShadowSameSurface = !isDarkVoid && chromaDist < 36 && edge < 34 && sum >= 120 && sum < refSum * 1.15;
+        const isObstacle = isDarkVoid || (!isShadowSameSurface && (rgbDist > this.colorThresh || edge > this.edgeThresh));
 
         const sec = Math.min(NUM_SECTORS - 1, Math.floor(x / sectorW));
         totCnt[sec]++;
@@ -183,8 +198,18 @@ export class VisionEngine {
         } else {
           anomalyMask[y * ANALYZE_W + x] = 1;
         }
+
+        if (y >= nearY0 && x >= nearX0 && x <= nearX1) {
+          nearTotCnt++;
+          if (!isObstacle) nearFreeCnt++;
+          if (isDarkVoid) darkVoidCnt++;
+        }
       }
     }
+
+    const nearFreePct = nearTotCnt > 0 ? Math.round((nearFreeCnt * 100) / nearTotCnt) : 100;
+    const darkVoidPct = nearTotCnt > 0 ? Math.round((darkVoidCnt * 100) / nearTotCnt) : 0;
+    const cliffRisk = nearFreePct < 58 || darkVoidPct > 28;
 
     const nextSectors = [];
     for (let s = 0; s < NUM_SECTORS; s++) {
@@ -269,6 +294,8 @@ export class VisionEngine {
       hasHazard,
       litterCandidate,
       detections: allDets,
+      nearFreePct,
+      cliffRisk,
       cocoStatus: this.cocoStatus,
       cocoReady: Boolean(this.cocoModel),
     };
@@ -391,6 +418,15 @@ export class VisionEngine {
       ctx.fillStyle = isHazard ? "#fff" : "#111";
       ctx.textAlign = "left";
       ctx.fillText(tag, x + 4, Math.max(13, y - 5));
+    }
+
+    if (analysis.cliffRisk) {
+      ctx.fillStyle = "rgba(218,54,51,0.88)";
+      ctx.fillRect(0, 26, w, 24);
+      ctx.fillStyle = "#fff";
+      ctx.font = "bold 13px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("ARIQ / CHET XAVFI! — TO'XTATILDI", w / 2, 43);
     }
 
     if (stampText) {

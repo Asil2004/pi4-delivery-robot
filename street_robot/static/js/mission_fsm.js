@@ -30,6 +30,9 @@ export class MissionController {
       obstacleWaitS: opts.obstacleWaitS ?? 4.0,
       avoidClearS: opts.avoidClearS ?? 0.6,
       blockPct: opts.blockPct ?? 45,
+      sideSafePct: opts.sideSafePct ?? 62,
+      corridorKeepGain: opts.corridorKeepGain ?? 0.55,
+      nearStopPct: opts.nearStopPct ?? 58,
       maxLinearMps: opts.maxLinearMps ?? 0.30,
       maxAngularRads: opts.maxAngularRads ?? 1.10,
       wpReachM: opts.wpReachM ?? 2.2,
@@ -160,9 +163,14 @@ export class MissionController {
       ? inputs.sectors
       : [100, 100, 100, 100, 100];
     const hasHazard = Boolean(inputs.hasHazard);
+    const cliffRisk = Boolean(inputs.cliffRisk);
+    const nearFreePct = Number.isFinite(inputs.nearFreePct) ? inputs.nearFreePct : 100;
+    const cliffTriggered = cliffRisk || nearFreePct < this.cfg.nearStopPct;
     const litterCandidate = inputs.litterCandidate || null;
     const bridgeOk = Boolean(inputs.bleConnected || inputs.wifiBridgeOk || inputs.simMode);
-    const centerBlocked = sectors[2] < this.cfg.blockPct || hasHazard;
+    const centerBlocked = sectors[2] < this.cfg.blockPct || hasHazard || cliffTriggered;
+    const leftAvg = (sectors[0] + sectors[1]) / 2;
+    const rightAvg = (sectors[3] + sectors[4]) / 2;
 
     // Zero output helper
     const zeroOut = (extra = {}) => ({
@@ -292,10 +300,14 @@ export class MissionController {
       this.clearTimerS = 0.0;
       this.stateTimerS += dt;
       if (this.stateTimerS >= this.cfg.obstacleWaitS) {
-        const leftScore = sectors[0] + sectors[1];
-        const rightScore = sectors[3] + sectors[4];
-        this.avoidDir = leftScore >= rightScore ? 1 : -1;
-        this.backupTimerS = Math.max(leftScore, rightScore) < this.cfg.blockPct * 1.4 ? 0.45 : 0.0;
+        if (cliffTriggered || (leftAvg < this.cfg.sideSafePct && rightAvg < this.cfg.sideSafePct)) {
+          // Refuse to steer off a narrow sidewalk or into a ditch/ariq
+          this.stateTimerS = this.cfg.obstacleWaitS;
+          this.reason = "Trotuar tor/ariq — xavfsiz to'xtash";
+          return zeroOut({ waitRemainingS: 0 });
+        }
+        this.avoidDir = leftAvg >= rightAvg ? 1 : -1;
+        this.backupTimerS = Math.max(leftAvg, rightAvg) < this.cfg.sideSafePct * 1.1 ? 0.35 : 0.0;
         this.state = STATE.OBSTACLE_AVOID;
         this.stateTimerS = 0.0;
         this.clearTimerS = 0.0;
@@ -306,6 +318,13 @@ export class MissionController {
 
     // ------------------------------------------------------------------ OBSTACLE_AVOID
     if (this.state === STATE.OBSTACLE_AVOID) {
+      if (cliffTriggered || (leftAvg < this.cfg.sideSafePct && rightAvg < this.cfg.sideSafePct)) {
+        this.state = STATE.OBSTACLE_WAIT;
+        this.stateTimerS = this.cfg.obstacleWaitS;
+        this.clearTimerS = 0.0;
+        this.reason = "Trotuar tor/ariq — xavfsiz to'xtash";
+        return zeroOut({ waitRemainingS: 0 });
+      }
       this.stateTimerS += dt;
       let vx = this.cfg.maxLinearMps * 0.55;
       let vy = 0.0;
@@ -350,12 +369,14 @@ export class MissionController {
     }
 
     // ------------------------------------------------------------------ NAVIGATING
-    // Priority 1: Obstacle / human / car
+    // Priority 1: Ariq / curb drop-off, obstacle, human, or car
     if (centerBlocked) {
       this.state = STATE.OBSTACLE_WAIT;
       this.stateTimerS = 0.0;
       this.clearTimerS = 0.0;
-      this.reason = hasHazard ? "Odam/transport — kutmoqda" : "To'siq — kutmoqda";
+      this.reason = cliffTriggered
+        ? "Ariq/bordyur xavfi — to'xtadi!"
+        : (hasHazard ? "Odam/transport — kutmoqda" : "To'siq — kutmoqda");
       return zeroOut({ waitRemainingS: this.cfg.obstacleWaitS });
     }
 
@@ -370,8 +391,8 @@ export class MissionController {
       return zeroOut({ waitRemainingS: this.cfg.litterPauseS });
     }
 
-    // Priority 3: Follow A -> B route
-    const ctrl = computeRouteControl(pose, this.waypoints, this.wpIndex, this.cfg);
+    // Priority 3: Follow A -> B route (NEVER bypass Vision-Veto when advancing waypoint!)
+    let ctrl = computeRouteControl(pose, this.waypoints, this.wpIndex, this.cfg);
     if (ctrl.reachedWp) {
       if (ctrl.finished) {
         this.missionActive = false;
@@ -381,33 +402,35 @@ export class MissionController {
       }
       this.wpIndex += 1;
       this.reason = `Nuqta ${this.wpIndex + 1}/${this.waypoints.length} tomon`;
-      const nextCtrl = computeRouteControl(pose, this.waypoints, this.wpIndex, this.cfg);
-      return {
-        state: this.state,
-        reason: this.reason,
-        vx: nextCtrl.vx,
-        vy: 0.0,
-        wz: nextCtrl.wz,
-        wpIndex: this.wpIndex,
-        wpCount: this.waypoints.length,
-        distToWp: nextCtrl.distToWp,
-        headingErrDeg: nextCtrl.headingErrDeg,
-        waitRemainingS: 0.0,
-        captureLitter: null,
-      };
+      ctrl = computeRouteControl(pose, this.waypoints, this.wpIndex, this.cfg);
     }
 
-    // Slight vision corridor nudge inside NAVIGATING so robot gently hugs clearer sidewalk center
+    // Vision-Veto over GPS: NEVER let GPS drift pull the robot off the sidewalk into an ariq/curb!
+    let vx = ctrl.vx;
     let wz = ctrl.wz;
-    const leftBias = (sectors[0] * 0.5 + sectors[1]) - (sectors[3] + sectors[4] * 0.5);
-    if (Math.abs(leftBias) > 18) {
-      wz = clamp(wz + (leftBias > 0 ? 0.14 : -0.14), -this.cfg.maxAngularRads, this.cfg.maxAngularRads);
+    const rightUnsafe = rightAvg < this.cfg.sideSafePct;
+    const leftUnsafe = leftAvg < this.cfg.sideSafePct;
+
+    if (wz < 0 && rightUnsafe) {
+      // GPS asks to turn RIGHT, but right edge is unsafe -> VETO right turn!
+      wz = leftUnsafe ? 0.0 : Math.max(0.0, 0.35);
+      vx *= 0.65;
+      this.reason = "O'ng chet/ariq — GPS burilishi bloklandi";
+    } else if (wz > 0 && leftUnsafe) {
+      // GPS asks to turn LEFT, but left edge is unsafe -> VETO left turn!
+      wz = rightUnsafe ? 0.0 : Math.min(0.0, -0.35);
+      vx *= 0.65;
+      this.reason = "Chap chet/ariq — GPS burilishi bloklandi";
+    } else if (leftAvg < 70 || rightAvg < 70) {
+      // Strong sidewalk-centering correction when either curb approaches
+      const corridorBias = ((sectors[0] * 2 + sectors[1]) - (sectors[3] + sectors[4] * 2)) / 300.0;
+      wz = clamp(wz + this.cfg.corridorKeepGain * corridorBias, -this.cfg.maxAngularRads, this.cfg.maxAngularRads);
     }
 
     return {
       state: this.state,
       reason: this.reason,
-      vx: ctrl.vx,
+      vx: Number(vx.toFixed(3)),
       vy: 0.0,
       wz: Number(wz.toFixed(3)),
       wpIndex: this.wpIndex,
