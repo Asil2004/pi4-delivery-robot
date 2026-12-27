@@ -1,0 +1,283 @@
+/**
+ * nav_engine.js — Pure ES module (Browser + Node.js).
+ * WGS-84 navigation math, complementary heading fusion (gyro + compass + GPS COG),
+ * GPS smoother with dead-reckoning, and Stanley/Pure-Pursuit route controller.
+ */
+
+const EARTH_RADIUS_M = 6371000.0;
+const DEG2RAD = Math.PI / 180.0;
+const RAD2DEG = 180.0 / Math.PI;
+
+export function wrapDeg360(deg) {
+  const r = deg % 360.0;
+  return r < 0 ? r + 360.0 : r;
+}
+
+export function wrapDeg180(deg) {
+  let r = (deg + 180.0) % 360.0;
+  if (r < 0) r += 360.0;
+  return r - 180.0;
+}
+
+export function clamp(val, lo, hi) {
+  return Math.max(lo, Math.min(hi, val));
+}
+
+export function haversineMeters(lat1, lon1, lat2, lon2) {
+  const dLat = (lat2 - lat1) * DEG2RAD;
+  const dLon = (lon2 - lon1) * DEG2RAD;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1 * DEG2RAD) * Math.cos(lat2 * DEG2RAD) *
+    Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return 2.0 * EARTH_RADIUS_M * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0.0, 1.0 - a)));
+}
+
+export function initialBearingDeg(lat1, lon1, lat2, lon2) {
+  const phi1 = lat1 * DEG2RAD;
+  const phi2 = lat2 * DEG2RAD;
+  const dLon = (lon2 - lon1) * DEG2RAD;
+  const y = Math.sin(dLon) * Math.cos(phi2);
+  const x = Math.cos(phi1) * Math.sin(phi2) - Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLon);
+  return wrapDeg360(Math.atan2(y, x) * RAD2DEG);
+}
+
+export function offsetLatLon(lat, lon, northM, eastM) {
+  const dLat = (northM / EARTH_RADIUS_M) * RAD2DEG;
+  const cosLat = Math.max(0.01, Math.cos(lat * DEG2RAD));
+  const dLon = (eastM / (EARTH_RADIUS_M * cosLat)) * RAD2DEG;
+  return { lat: lat + dLat, lon: lon + dLon };
+}
+
+export function latLonToLocalEN(refLat, refLon, lat, lon) {
+  const north = (lat - refLat) * DEG2RAD * EARTH_RADIUS_M;
+  const east = (lon - refLon) * DEG2RAD * EARTH_RADIUS_M * Math.cos(refLat * DEG2RAD);
+  return { east, north };
+}
+
+/**
+ * Signed cross-track error in meters relative to segment A -> B.
+ * Positive means robot is to the RIGHT of the segment direction (steer left).
+ */
+export function segmentCrossTrackError(poseLat, poseLon, aLat, aLon, bLat, bLon) {
+  const b = latLonToLocalEN(aLat, aLon, bLat, bLon);
+  const p = latLonToLocalEN(aLat, aLon, poseLat, poseLon);
+  const segLen = Math.hypot(b.east, b.north);
+  if (segLen < 0.05) return 0.0;
+  // Right-hand perpendicular of segment unit vector (ue, un) is (un, -ue)
+  const ue = b.east / segLen;
+  const un = b.north / segLen;
+  return p.east * un - p.north * ue;
+}
+
+/**
+ * Complementary filter fusing gyro Z rate (high-pass), compass heading (low-pass),
+ * and GPS course-over-ground when moving reliably.
+ */
+export class HeadingFusion {
+  constructor(opts = {}) {
+    this.initialized = false;
+    this.headingDeg = 0.0;
+    this.compassAlpha = opts.compassAlpha ?? 0.08;
+    this.cogAlpha = opts.cogAlpha ?? 0.12;
+    this.gyroBiasDps = 0.0;
+  }
+
+  reset(initialHeadingDeg = 0.0) {
+    this.headingDeg = wrapDeg360(initialHeadingDeg);
+    this.initialized = true;
+  }
+
+  predictGyro(gyroZDps, dtS) {
+    if (!Number.isFinite(gyroZDps) || !Number.isFinite(dtS) || dtS <= 0 || dtS > 0.5) return this.headingDeg;
+    if (!this.initialized) return this.headingDeg;
+    // Standard phone flat screen facing up: counter-clockwise rotation is +alphaZ,
+    // while compass heading increases clockwise. Caller passes clockwise deg/s.
+    this.headingDeg = wrapDeg360(this.headingDeg + (gyroZDps - this.gyroBiasDps) * dtS);
+    return this.headingDeg;
+  }
+
+  updateCompass(compassDeg, weight = null) {
+    if (!Number.isFinite(compassDeg)) return this.headingDeg;
+    const meas = wrapDeg360(compassDeg);
+    if (!this.initialized) {
+      this.headingDeg = meas;
+      this.initialized = true;
+      return this.headingDeg;
+    }
+    const alpha = weight ?? this.compassAlpha;
+    const err = wrapDeg180(meas - this.headingDeg);
+    this.headingDeg = wrapDeg360(this.headingDeg + alpha * err);
+    return this.headingDeg;
+  }
+
+  updateGpsCog(cogDeg, speedMps, accuracyM) {
+    if (!Number.isFinite(cogDeg) || !Number.isFinite(speedMps) || !Number.isFinite(accuracyM)) {
+      return this.headingDeg;
+    }
+    if (speedMps < 0.35 || accuracyM > 8.0) return this.headingDeg;
+    if (!this.initialized) {
+      this.headingDeg = wrapDeg360(cogDeg);
+      this.initialized = true;
+      return this.headingDeg;
+    }
+    const err = wrapDeg180(cogDeg - this.headingDeg);
+    this.headingDeg = wrapDeg360(this.headingDeg + this.cogAlpha * err);
+    return this.headingDeg;
+  }
+}
+
+/**
+ * 2D GPS smoother with dead-reckoning prediction between 1 Hz GPS fixes.
+ */
+export class GpsSmoother {
+  constructor() {
+    this.initialized = false;
+    this.lat = 0.0;
+    this.lon = 0.0;
+    this.accuracyM = 999.0;
+    this.lastFixTs = 0;
+  }
+
+  reset() {
+    this.initialized = false;
+    this.accuracyM = 999.0;
+    this.lastFixTs = 0;
+  }
+
+  predictMotion(speedMps, headingDeg, dtS) {
+    if (!this.initialized || !Number.isFinite(dtS) || dtS <= 0 || dtS > 0.5) return;
+    if (Math.abs(speedMps) < 0.01) return;
+    const dist = speedMps * dtS;
+    const rad = headingDeg * DEG2RAD;
+    const next = offsetLatLon(this.lat, this.lon, dist * Math.cos(rad), dist * Math.sin(rad));
+    this.lat = next.lat;
+    this.lon = next.lon;
+  }
+
+  updateFix(lat, lon, accuracyM, tsMs = Date.now()) {
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return this.getPose();
+    const acc = Number.isFinite(accuracyM) && accuracyM > 0 ? accuracyM : 15.0;
+    if (!this.initialized) {
+      this.lat = lat;
+      this.lon = lon;
+      this.accuracyM = acc;
+      this.lastFixTs = tsMs;
+      this.initialized = true;
+      return this.getPose();
+    }
+    // Jump directly if distance is large (>25 m) to avoid dragging from stale location
+    const jump = haversineMeters(this.lat, this.lon, lat, lon);
+    if (jump > 25.0) {
+      this.lat = lat;
+      this.lon = lon;
+      this.accuracyM = acc;
+      this.lastFixTs = tsMs;
+      return this.getPose();
+    }
+    // Inverse-variance blend weighted by reported GPS accuracy
+    const alpha = clamp(1.0 / (1.0 + (acc / 4.0) ** 2), 0.15, 0.85);
+    this.lat = this.lat + alpha * (lat - this.lat);
+    this.lon = this.lon + alpha * (lon - this.lon);
+    this.accuracyM = acc;
+    this.lastFixTs = tsMs;
+    return this.getPose();
+  }
+
+  getPose() {
+    return {
+      initialized: this.initialized,
+      lat: this.lat,
+      lon: this.lon,
+      accuracyM: this.accuracyM,
+      lastFixTs: this.lastFixTs,
+    };
+  }
+}
+
+/**
+ * Computes linear (vx) and angular (wz) commands toward waypoints[wpIndex].
+ * Convention:
+ *   headingErrDeg > 0 -> target is clockwise (RIGHT) -> negative wz (Uno right-hand Z-up)
+ *   Wait: Uno skid/omni uses positive wz = turn LEFT (CCW), negative wz = turn RIGHT (CW).
+ */
+export function computeRouteControl(pose, waypoints, wpIndex, cfg = {}) {
+  if (!waypoints || waypoints.length === 0 || wpIndex >= waypoints.length) {
+    return {
+      vx: 0.0,
+      vy: 0.0,
+      wz: 0.0,
+      distToWp: 0.0,
+      headingErrDeg: 0.0,
+      cteM: 0.0,
+      targetBearingDeg: pose.headingDeg ?? 0.0,
+      reachedWp: false,
+      finished: true,
+    };
+  }
+
+  const reachM = cfg.wpReachM ?? 2.2;
+  const maxVx = cfg.maxLinearMps ?? 0.30;
+  const maxWz = cfg.maxAngularRads ?? 1.10;
+  const kpHeading = cfg.kpHeading ?? 0.022;
+  const kStanley = cfg.kStanley ?? 0.25;
+
+  const target = waypoints[wpIndex];
+  const distToWp = haversineMeters(pose.lat, pose.lon, target.lat, target.lon);
+  if (distToWp <= reachM) {
+    const isLast = wpIndex >= waypoints.length - 1;
+    return {
+      vx: 0.0,
+      vy: 0.0,
+      wz: 0.0,
+      distToWp,
+      headingErrDeg: 0.0,
+      cteM: 0.0,
+      targetBearingDeg: pose.headingDeg ?? 0.0,
+      reachedWp: true,
+      finished: isLast,
+    };
+  }
+
+  const bearingToWp = initialBearingDeg(pose.lat, pose.lon, target.lat, target.lon);
+  let cteM = 0.0;
+  let desiredBearing = bearingToWp;
+
+  if (wpIndex > 0) {
+    const prev = waypoints[wpIndex - 1];
+    cteM = segmentCrossTrackError(pose.lat, pose.lon, prev.lat, prev.lon, target.lat, target.lon);
+    // Gentle Stanley CTE correction clamped to ±20 deg so robot doesn't swing wildly
+    const cteCorrDeg = clamp(Math.atan2(kStanley * cteM, Math.max(0.2, maxVx)) * RAD2DEG, -20.0, 20.0);
+    // Positive CTE (right of line) -> steer left (subtract degrees from CW bearing)
+    desiredBearing = wrapDeg360(bearingToWp - cteCorrDeg);
+  }
+
+  const headingErrDeg = wrapDeg180(desiredBearing - (pose.headingDeg ?? 0.0));
+  const absErr = Math.abs(headingErrDeg);
+
+  // Uno convention: +wz = CCW (left), -wz = CW (right).
+  // headingErrDeg > 0 means target is CW (right) -> wz should be negative.
+  const wz = clamp(-kpHeading * headingErrDeg, -maxWz, maxWz);
+
+  let vx = maxVx;
+  if (absErr > 65.0) {
+    vx = 0.0; // Turn in place first for large heading error
+  } else if (absErr > 20.0) {
+    vx = maxVx * clamp(1.0 - (absErr - 20.0) / 60.0, 0.30, 1.0);
+  }
+  if (distToWp < 3.5 && wpIndex === waypoints.length - 1) {
+    vx *= clamp(distToWp / 3.5, 0.40, 1.0);
+  }
+
+  return {
+    vx: Number(vx.toFixed(3)),
+    vy: 0.0,
+    wz: Number(wz.toFixed(3)),
+    distToWp,
+    headingErrDeg,
+    cteM,
+    targetBearingDeg: desiredBearing,
+    reachedWp: false,
+    finished: false,
+  };
+}

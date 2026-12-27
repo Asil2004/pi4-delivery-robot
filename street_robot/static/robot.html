@@ -1,0 +1,734 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<meta name="theme-color" content="#0d1117">
+<link rel="manifest" href="/manifest.json">
+<title>Street Robot — Smartfon Miya</title>
+<style>
+  :root {
+    --bg:#0d1117; --card:#161b22; --line:#30363d; --txt:#e6edf3; --muted:#8b949e;
+    --green:#238636; --green-t:#7ee787; --red:#da3633; --red-t:#ffa198;
+    --blue:#1f6feb; --yellow:#d29922;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--txt); padding:10px; }
+  .wrap { max-width:680px; margin:0 auto; display:flex; flex-direction:column; gap:10px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px; }
+  .top { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; }
+  .title { font-weight:700; font-size:15px; }
+  .badges { display:flex; flex-wrap:wrap; gap:5px; }
+  .badge { font-size:11px; padding:3px 8px; border-radius:999px; border:1px solid var(--line); background:#21262d; color:var(--muted); font-weight:600; }
+  .badge.ok { background:#143622; color:var(--green-t); border-color:#238636; }
+  .badge.warn { background:#3b2d0a; color:#e3b341; border-color:#9e6a03; }
+  .badge.err { background:#491b1c; color:var(--red-t); border-color:#f85149; }
+  .video-wrap { position:relative; background:#000; border-radius:10px; overflow:hidden; }
+  canvas#preview { width:100%; height:auto; display:block; }
+  video#camVideo { display:none; }
+  .state-banner { display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:8px; background:#0d1117; border:1px solid var(--line); margin-top:8px; font-size:13px; }
+  .btn-row { display:grid; grid-template-columns:repeat(2,1fr); gap:8px; }
+  .btn-row-3 { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; }
+  button { background:#21262d; color:var(--txt); border:1px solid var(--line); border-radius:10px; padding:11px 8px; font-size:13px; font-weight:600; cursor:pointer; touch-action:manipulation; }
+  button.primary { background:var(--blue); border-color:#388bfd; }
+  button.success { background:var(--green); border-color:#2ea043; }
+  button.warn { background:#9e6a03; border-color:#d29922; }
+  button.danger { background:var(--red); border-color:#f85149; font-size:16px; padding:15px; letter-spacing:0.5px; }
+  button:active { opacity:0.85; }
+  .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; font-size:12px; }
+  .stat { background:#0d1117; border:1px solid var(--line); border-radius:8px; padding:7px; }
+  .stat .k { color:var(--muted); font-size:10px; display:block; }
+  .stat .v { font-weight:700; font-size:13px; font-family:ui-monospace,Consolas,monospace; }
+  .log { background:#0d1117; border:1px solid var(--line); border-radius:8px; padding:8px; font-family:ui-monospace,Consolas,monospace; font-size:11px; max-height:110px; overflow-y:auto; color:#c9d1d9; }
+  details summary { cursor:pointer; font-weight:600; font-size:13px; color:var(--muted); }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px; }
+  label { display:block; font-size:11px; color:var(--muted); margin-bottom:2px; }
+  input[type=text], input[type=number], input[type=password] { width:100%; background:#0d1117; color:var(--txt); border:1px solid var(--line); border-radius:7px; padding:7px; font-size:13px; }
+  .sim-panel { margin-top:8px; padding-top:8px; border-top:1px dashed var(--line); display:none; gap:6px; flex-wrap:wrap; }
+  .sim-panel.show { display:flex; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <div class="top">
+      <div class="title">Street Robot • Smartfon Miya</div>
+      <div class="badges">
+        <span class="badge" id="bRelay">4G: --</span>
+        <span class="badge" id="bBle">BLE: uzilgan</span>
+        <span class="badge" id="bGps">GPS: --</span>
+        <span class="badge" id="bQueue">Navbat: 0</span>
+        <span class="badge" id="bAi">AI: --</span>
+        <span class="badge" id="bWake">Ekran: --</span>
+      </div>
+    </div>
+    <div class="state-banner">
+      <div>Holat: <b id="stName">IDLE</b></div>
+      <div id="stReason" style="color:var(--muted);font-size:12px">Kutilmoqda</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="video-wrap">
+      <video id="camVideo" autoplay playsinline muted></video>
+      <canvas id="preview" width="480" height="360"></canvas>
+    </div>
+    <div class="btn-row" style="margin-top:8px">
+      <button id="btnBle" class="primary">ESP32 (BLE) ga ulanish</button>
+      <button id="btnSensors" class="success">Sensor + Kamera Yoqish</button>
+    </div>
+    <div class="btn-row-3" style="margin-top:6px">
+      <button id="btnSimToggle">Stol Simulyatsiyasi</button>
+      <button id="btnCalib">Yo'lni Kalibrovka</button>
+      <button id="btnTestLitter" class="warn">Test Chiqindi Rasm</button>
+    </div>
+    <div class="sim-panel" id="simPanel">
+      <button id="btnSimStart" class="success" style="flex:1">SIM START (A→B)</button>
+      <button id="btnSimObs" style="flex:1">Odam Qo'yish</button>
+      <button id="btnSimBadGps" style="flex:1">GPS &gt;12m Test</button>
+      <button id="btnSimOffline" style="flex:1">4G Uzish Test</button>
+    </div>
+  </div>
+
+  <button id="btnStop" class="danger">FAVQULODDA STOP</button>
+
+  <div class="card">
+    <div class="stats">
+      <div class="stat"><span class="k">Lat / Lon</span><span class="v" id="sCoords">--</span></div>
+      <div class="stat"><span class="k">GPS Aniqlik</span><span class="v" id="sAcc">--</span></div>
+      <div class="stat"><span class="k">Burchak (Fused)</span><span class="v" id="sHdg">--</span></div>
+      <div class="stat"><span class="k">Nuqta / Masofa</span><span class="v" id="sWp">0/0 • --</span></div>
+      <div class="stat"><span class="k">Buyruq (V)</span><span class="v" id="sCmd">0, 0, 0</span></div>
+      <div class="stat"><span class="k">Timer / Holat</span><span class="v" id="sTimer">--</span></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <details>
+      <summary>Sozlamalar (Token, Robot ID, Chegaralar)</summary>
+      <div class="grid2">
+        <div>
+          <label>Robot ID</label>
+          <input id="cfgRobotId" type="text" value="robot-1">
+        </div>
+        <div>
+          <label>Auth Token (ixtiyoriy)</label>
+          <input id="cfgAuthToken" type="password" placeholder="bo'sh = ochiq">
+        </div>
+        <div>
+          <label>Max GPS aniqlik (m)</label>
+          <input id="cfgMaxAcc" type="number" step="0.5" value="12">
+        </div>
+        <div>
+          <label>Chiqindi to'xtash (s)</label>
+          <input id="cfgLitPause" type="number" step="0.1" value="1.2">
+        </div>
+        <div>
+          <label>To'siq kutish (s)</label>
+          <input id="cfgObsWait" type="number" step="0.5" value="4.0">
+        </div>
+        <div>
+          <label>Max tezlik (m/s)</label>
+          <input id="cfgMaxVx" type="number" step="0.02" min="0.08" max="0.40" value="0.30">
+        </div>
+      </div>
+      <button id="btnSaveLocalCfg" class="primary" style="margin-top:8px;width:100%">Saqlash va Qayta Ulash</button>
+    </details>
+  </div>
+
+  <div class="card">
+    <div style="font-size:12px;color:var(--muted);margin-bottom:4px">Tizim jurnali</div>
+    <div class="log" id="logBox"></div>
+  </div>
+</div>
+
+<script type="module">
+import { HeadingFusion, GpsSmoother, offsetLatLon } from "/static/js/nav_engine.js";
+import { MissionController, STATE } from "/static/js/mission_fsm.js";
+import { VisionEngine } from "/static/js/vision_engine.js";
+import { BleBridge } from "/static/js/ble_bridge.js";
+import { OfflineReportQueue } from "/static/js/offline_queue.js";
+import { SimWorld } from "/static/js/sim_world.js";
+
+const $ = (id) => document.getElementById(id);
+const STORAGE_KEY = "street_robot_phone_cfg";
+
+// Local config
+const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+let robotId = saved.robotId || "robot-1";
+let authToken = saved.authToken || "";
+$("cfgRobotId").value = robotId;
+$("cfgAuthToken").value = authToken;
+
+const fusion = new HeadingFusion();
+const gpsSmoother = new GpsSmoother();
+const fsm = new MissionController({
+  maxGpsAccuracyM: Number(saved.maxAcc || 12),
+  litterPauseS: Number(saved.litPause || 1.2),
+  obstacleWaitS: Number(saved.obsWait || 4.0),
+  maxLinearMps: Number(saved.maxVx || 0.30),
+});
+$("cfgMaxAcc").value = fsm.cfg.maxGpsAccuracyM;
+$("cfgLitPause").value = fsm.cfg.litterPauseS;
+$("cfgObsWait").value = fsm.cfg.obstacleWaitS;
+$("cfgMaxVx").value = fsm.cfg.maxLinearMps;
+
+const vision = new VisionEngine();
+const sim = new SimWorld();
+
+let simMode = false;
+let relayOnline = false;
+let sensorsActive = false;
+let wakeLock = null;
+let eventSource = null;
+let lastGyroMs = 0;
+let lastLoopMs = performance.now();
+let lastTelemetryMs = 0;
+let lastFrameMs = 0;
+let lastSpeedCmd = 0;
+let pc = null; // WebRTC PeerConnection
+
+function log(msg) {
+  const el = $("logBox");
+  const t = new Date().toTimeString().slice(0, 8);
+  const line = document.createElement("div");
+  line.textContent = `${t} ${msg}`;
+  el.appendChild(line);
+  while (el.children.length > 50) el.removeChild(el.firstChild);
+  el.scrollTop = el.scrollHeight;
+}
+
+function authHeaders(isJson = true) {
+  const h = {};
+  if (isJson) h["Content-Type"] = "application/json";
+  if (authToken) h["X-Auth-Token"] = authToken;
+  return h;
+}
+
+function tokenQuery() {
+  const p = new URLSearchParams({ robot_id: robotId });
+  if (authToken) p.set("token", authToken);
+  return p.toString();
+}
+
+// Register PWA Service Worker
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
+
+// BLE bridge
+const ble = new BleBridge({
+  onStatusChange: (ok, name) => {
+    $("bBle").textContent = ok ? `BLE: ${name}` : "BLE: uzilgan";
+    $("bBle").className = "badge " + (ok ? "ok" : "err");
+    log(ok ? `ESP32 BLE ulandi (${name})` : `ESP32 BLE uzildi: ${name}`);
+    if (!ok && !simMode) {
+      fsm.stop("ESP32 BLE uzildi");
+    }
+  },
+  onMessage: (line) => {
+    if (line.startsWith("ERR")) log("ESP32: " + line);
+  },
+});
+
+// Offline IndexedDB Queue
+const queue = new OfflineReportQueue({
+  uploadUrl: "/api/litter/report",
+  getHeaders: () => authHeaders(true),
+  isNetworkAllowed: () => navigator.onLine && !sim.simulateOffline4G,
+  onChange: (count) => {
+    $("bQueue").textContent = `Navbat: ${count}`;
+    $("bQueue").className = "badge " + (count > 0 ? "warn" : "ok");
+  },
+  onUploaded: (item, data) => {
+    const tgTxt = data?.report?.tg_sent ? "Telegram ✓" : (data?.report?.tg_error || "DB ✓");
+    log(`Yuklandi: ${item.label} (${tgTxt})`);
+  },
+});
+queue.init().catch((e) => log("IndexedDB xato: " + e.message));
+
+// WakeLock
+async function acquireWakeLock() {
+  try {
+    if ("wakeLock" in navigator) {
+      wakeLock = await navigator.wakeLock.request("screen");
+      $("bWake").textContent = "Ekran: ochiq";
+      $("bWake").className = "badge ok";
+      wakeLock.addEventListener("release", () => {
+        $("bWake").textContent = "Ekran: bo'sh";
+        $("bWake").className = "badge";
+      });
+    }
+  } catch (_e) {
+    $("bWake").textContent = "Ekran: N/A";
+  }
+}
+
+// SSE Relay Connection
+function connectRelay() {
+  if (eventSource) {
+    eventSource.close();
+    eventSource = null;
+  }
+  const url = `/api/events/robot?${tokenQuery()}`;
+  eventSource = new EventSource(url);
+
+  eventSource.onopen = () => {
+    relayOnline = true;
+    updateRelayBadge();
+    log("Relay Serverga ulandi");
+  };
+  eventSource.onerror = () => {
+    relayOnline = false;
+    updateRelayBadge();
+  };
+  eventSource.addEventListener("hello", (ev) => {
+    try {
+      const data = JSON.parse(ev.data);
+      if (data.config) applyRemoteConfig(data.config);
+      if (data.route && data.route.waypoints) {
+        fsm.setRoute(data.route.waypoints, data.route.mode || "A_TO_B");
+        sim.seedForRoute(data.route.waypoints);
+        log(`Marshrut yuklandi: ${data.route.waypoints.length} nuqta`);
+      }
+    } catch (_e) {}
+  });
+  eventSource.addEventListener("config", (ev) => {
+    try { applyRemoteConfig(JSON.parse(ev.data)); } catch (_e) {}
+  });
+  eventSource.addEventListener("route", (ev) => {
+    try {
+      const r = JSON.parse(ev.data);
+      if (fsm.setRoute(r.waypoints, r.mode || "A_TO_B")) {
+        sim.seedForRoute(r.waypoints);
+        log(`Yangi marshrut olindi: ${r.waypoints.length} nuqta`);
+      }
+    } catch (_e) {}
+  });
+  eventSource.addEventListener("cmd", (ev) => {
+    try { handleOperatorCmd(JSON.parse(ev.data)); } catch (_e) {}
+  });
+  eventSource.addEventListener("webrtc_signal", (ev) => {
+    try { handleWebrtcSignal(JSON.parse(ev.data)); } catch (_e) {}
+  });
+}
+
+function applyRemoteConfig(c) {
+  fsm.updateConfig({
+    maxGpsAccuracyM: Number(c.max_gps_accuracy_m ?? fsm.cfg.maxGpsAccuracyM),
+    litterPauseS: Number(c.litter_pause_s ?? fsm.cfg.litterPauseS),
+    obstacleWaitS: Number(c.obstacle_wait_s ?? fsm.cfg.obstacleWaitS),
+    maxLinearMps: Number(c.max_linear_mps ?? fsm.cfg.maxLinearMps),
+    maxAngularRads: Number(c.max_angular_rads ?? fsm.cfg.maxAngularRads),
+  });
+}
+
+function updateRelayBadge() {
+  const effective = relayOnline && !sim.simulateOffline4G;
+  $("bRelay").textContent = sim.simulateOffline4G ? "4G: OFFLINE (SIM)" : (effective ? "4G: ON" : "4G: OFF");
+  $("bRelay").className = "badge " + (effective ? "ok" : "warn");
+}
+
+function handleOperatorCmd(msg) {
+  const cmd = String(msg.cmd || "").toUpperCase();
+  if (cmd === "START") {
+    if (fsm.start()) log("START (A→B)");
+  } else if (cmd === "PAUSE") {
+    fsm.pause();
+    log("PAUZA");
+  } else if (cmd === "STOP") {
+    fsm.stop("Operator STOP");
+    ble.sendLine("STOP");
+    log("OPERATOR STOP!");
+  } else if (cmd === "RETURN_HOME") {
+    if (fsm.returnHome()) log("BAZAGA QAYTISH (B→A)");
+  } else if (cmd === "MANUAL") {
+    fsm.setManual(msg.vx, msg.vy, msg.wz);
+  } else if (cmd === "AUX") {
+    ble.sendAux(msg.ch, msg.val);
+    log(`AUX${msg.ch} = ${msg.val}`);
+  } else if (cmd === "REQUEST_WEBRTC") {
+    startWebrtcOffer();
+  }
+}
+
+// Sensors + Camera
+async function startSensorsAndCamera() {
+  if (sensorsActive) return;
+  try {
+    await acquireWakeLock();
+    // iOS/Android DeviceOrientation permission hook
+    if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
+      await DeviceOrientationEvent.requestPermission().catch(() => {});
+    }
+    if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
+      await DeviceMotionEvent.requestPermission().catch(() => {});
+    }
+
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 640 }, height: { ideal: 480 } },
+      audio: false,
+    });
+    $("camVideo").srcObject = stream;
+    await $("camVideo").play();
+
+    // GPS
+    if ("geolocation" in navigator) {
+      navigator.geolocation.watchPosition(
+        (pos) => {
+          if (simMode) return;
+          const { latitude, longitude, accuracy, heading, speed } = pos.coords;
+          gpsSmoother.updateFix(latitude, longitude, accuracy, pos.timestamp || Date.now());
+          if (Number.isFinite(heading) && Number.isFinite(speed)) {
+            fusion.updateGpsCog(heading, speed, accuracy);
+          }
+        },
+        (err) => log("GPS xato: " + err.message),
+        { enableHighAccuracy: true, maximumAge: 500, timeout: 10000 }
+      );
+    }
+
+    // Compass (true north absolute)
+    const onOrient = (ev) => {
+      if (simMode) return;
+      let compassDeg = null;
+      if (typeof ev.webkitCompassHeading === "number") {
+        compassDeg = ev.webkitCompassHeading;
+      } else if (typeof ev.alpha === "number") {
+        compassDeg = (360 - ev.alpha) % 360;
+      }
+      if (compassDeg !== null) fusion.updateCompass(compassDeg);
+    };
+    window.addEventListener("deviceorientationabsolute", onOrient, true);
+    window.addEventListener("deviceorientation", onOrient, true);
+
+    // Gyroscope
+    window.addEventListener("devicemotion", (ev) => {
+      if (simMode) return;
+      const now = performance.now();
+      const dt = lastGyroMs ? (now - lastGyroMs) / 1000 : 0;
+      lastGyroMs = now;
+      const rr = ev.rotationRate;
+      if (rr && typeof rr.alpha === "number") {
+        // Phone flat: CCW yaw rate is +alpha, clockwise compass rate is -alpha
+        fusion.predictGyro(-rr.alpha, dt);
+      }
+    }, true);
+
+    sensorsActive = true;
+    $("btnSensors").textContent = "Kamera va Sensorlar FAOL";
+    log("Kamera, GPS, Kompas va Giroskop yoqildi");
+    vision.initCocoSsd().then(() => {
+      $("bAi").textContent = `AI: ${vision.cocoStatus}`;
+      $("bAi").className = "badge " + (vision.cocoStatus === "tayyor" ? "ok" : "warn");
+    });
+  } catch (err) {
+    log("Sensor/Kamera xatosi: " + err.message);
+  }
+}
+
+// WebRTC optional low-latency camera publisher (snapshot fallback always active)
+async function startWebrtcOffer() {
+  try {
+    const stream = $("camVideo").srcObject;
+    if (!stream || simMode) return;
+    if (pc) pc.close();
+    pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+    stream.getTracks().forEach((t) => pc.addTrack(t, stream));
+    pc.onicecandidate = (ev) => {
+      if (ev.candidate) sendSignal({ type: "ice", candidate: ev.candidate });
+    };
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    sendSignal({ type: "offer", sdp: offer });
+  } catch (e) {
+    log("WebRTC xato: " + e.message);
+  }
+}
+
+async function handleWebrtcSignal(msg) {
+  if (!pc) return;
+  if (msg.type === "answer" && msg.sdp) {
+    await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+  } else if (msg.type === "ice" && msg.candidate) {
+    await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+  }
+}
+
+function sendSignal(payload) {
+  if (!navigator.onLine || sim.simulateOffline4G) return;
+  fetch("/api/webrtc/signal", {
+    method: "POST",
+    headers: authHeaders(true),
+    body: JSON.stringify({ robot_id: robotId, target: "operator", ...payload }),
+  }).catch(() => {});
+}
+
+// Capture photo and enqueue to IndexedDB (always safe offline!)
+const previewCanvas = $("preview");
+const previewCtx = previewCanvas.getContext("2d");
+
+async function captureAndEnqueueLitter(capEvent) {
+  const imageB64 = previewCanvas.toDataURL("image/jpeg", 0.78);
+  const report = {
+    id: `lit_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    robot_id: robotId,
+    lat: capEvent.lat,
+    lon: capEvent.lon,
+    accuracy_m: capEvent.accuracyM,
+    heading_deg: capEvent.headingDeg,
+    label: capEvent.label,
+    confidence: capEvent.confidence,
+    source: capEvent.source,
+    sim_mode: simMode,
+    timestamp: Date.now(),
+    image_b64: imageB64,
+  };
+  await queue.enqueue(report);
+  log(`Chiqindi saqlandi: ${report.label} @ ${report.lat.toFixed(5)}, ${report.lon.toFixed(5)}`);
+}
+
+// Main control + vision loop (~15 Hz)
+function tick() {
+  const nowMs = performance.now();
+  const dtS = Math.min(0.25, Math.max(0.01, (nowMs - lastLoopMs) / 1000));
+  lastLoopMs = nowMs;
+
+  let analysis = { sectors: [100, 100, 100, 100, 100], hasHazard: false, litterCandidate: null, detections: [] };
+  let sourceEl = null;
+
+  if (simMode) {
+    const simFrame = sim.renderCameraFrame();
+    sourceEl = simFrame.canvas;
+    analysis = {
+      sectors: simFrame.sectors,
+      hasHazard: simFrame.detections.some((d) => d.kind === "hazard"),
+      litterCandidate: simFrame.detections.find((d) => d.kind === "litter") || null,
+      detections: simFrame.detections,
+      cocoStatus: "sim",
+    };
+  } else if (sensorsActive && $("camVideo").readyState >= 2) {
+    sourceEl = $("camVideo");
+    analysis = vision.analyze(sourceEl);
+  }
+
+  // Draw preview frame
+  if (sourceEl) {
+    previewCtx.drawImage(sourceEl, 0, 0, previewCanvas.width, previewCanvas.height);
+  } else {
+    previewCtx.fillStyle = "#111827";
+    previewCtx.fillRect(0, 0, previewCanvas.width, previewCanvas.height);
+    previewCtx.fillStyle = "#9ca3af";
+    previewCtx.font = "15px sans-serif";
+    previewCtx.textAlign = "center";
+    previewCtx.fillText("Kamera yoki Stol Simulyatsiyasini yoqing", previewCanvas.width / 2, previewCanvas.height / 2);
+  }
+
+  // Current pose
+  let pose;
+  if (simMode) {
+    pose = sim.getPose();
+  } else {
+    gpsSmoother.predictMotion(lastSpeedCmd, fusion.headingDeg, dtS);
+    const gp = gpsSmoother.getPose();
+    pose = { ...gp, headingDeg: fusion.headingDeg };
+  }
+
+  const stamp = `${pose.lat ? pose.lat.toFixed(5) : "--"}, ${pose.lon ? pose.lon.toFixed(5) : "--"} ±${pose.accuracyM < 900 ? pose.accuracyM.toFixed(1) : "-"}m | ${pose.headingDeg.toFixed(0)}°`;
+  vision.drawOverlay(previewCtx, previewCanvas.width, previewCanvas.height, analysis, stamp);
+
+  // FSM step
+  const out = fsm.step(
+    {
+      pose,
+      sectors: analysis.sectors,
+      hasHazard: analysis.hasHazard,
+      litterCandidate: analysis.litterCandidate,
+      bleConnected: ble.connected,
+      wifiBridgeOk: false,
+      simMode,
+      relayOnline: relayOnline && !sim.simulateOffline4G,
+    },
+    dtS
+  );
+  lastSpeedCmd = out.vx;
+
+  if (simMode) {
+    sim.stepKinematics(out.vx, out.wz, dtS);
+  }
+  if (ble.connected && !simMode) {
+    ble.sendVelocity(out.vx, out.vy, out.wz);
+  }
+
+  if (out.captureLitter) {
+    captureAndEnqueueLitter(out.captureLitter);
+  }
+
+  // UI readout
+  $("stName").textContent = out.state;
+  $("stName").style.color = out.state === STATE.SAFETY_STOP ? "var(--red-t)" :
+    out.state === STATE.NAVIGATING ? "var(--green-t)" :
+    out.state === STATE.LITTER_PAUSE || out.state === STATE.OBSTACLE_WAIT ? "#e3b341" : "var(--txt)";
+  $("stReason").textContent = out.reason;
+
+  $("bGps").textContent = pose.initialized ? `GPS ±${pose.accuracyM.toFixed(1)}m` : "GPS: kutilmoqda";
+  $("bGps").className = "badge " + (pose.initialized && pose.accuracyM <= fsm.cfg.maxGpsAccuracyM ? "ok" : "err");
+  $("bAi").textContent = simMode ? "AI: SIM" : `AI: ${vision.cocoStatus}`;
+
+  $("sCoords").textContent = pose.initialized ? `${pose.lat.toFixed(5)}, ${pose.lon.toFixed(5)}` : "--";
+  $("sAcc").textContent = pose.initialized ? `±${pose.accuracyM.toFixed(1)} m` : "--";
+  $("sHdg").textContent = `${pose.headingDeg.toFixed(0)}°`;
+  $("sWp").textContent = `${out.wpCount ? out.wpIndex + 1 : 0}/${out.wpCount} • ${out.distToWp.toFixed(1)}m`;
+  $("sCmd").textContent = `${out.vx.toFixed(2)}, ${out.vy.toFixed(2)}, ${out.wz.toFixed(2)}`;
+  $("sTimer").textContent = out.waitRemainingS > 0 ? `${out.waitRemainingS.toFixed(1)} s` : (simMode ? "SIM" : "LIVE");
+
+  // Push telemetry (~3 Hz)
+  if ((nowMs - lastTelemetryMs) > 330 && navigator.onLine && !sim.simulateOffline4G) {
+    lastTelemetryMs = nowMs;
+    fetch("/api/robot/telemetry", {
+      method: "POST",
+      headers: authHeaders(true),
+      body: JSON.stringify({
+        robot_id: robotId,
+        lat: pose.initialized ? pose.lat : null,
+        lon: pose.initialized ? pose.lon : null,
+        accuracy_m: pose.initialized ? pose.accuracyM : null,
+        heading_deg: pose.headingDeg,
+        vx: out.vx,
+        vy: out.vy,
+        wz: out.wz,
+        state: out.state,
+        reason: out.reason,
+        wp_idx: out.wpIndex,
+        wp_count: out.wpCount,
+        dist_m: out.distToWp,
+        sectors: analysis.sectors,
+        ble_ok: ble.connected,
+        sim_mode: simMode,
+        queue_len: queue.pendingCount,
+        ts: Date.now(),
+      }),
+    }).catch(() => {});
+  }
+
+  // Push lightweight camera snapshot (~1.2 FPS) for universal 4G operator viewing
+  if (sourceEl && (nowMs - lastFrameMs) > 850 && navigator.onLine && !sim.simulateOffline4G) {
+    lastFrameMs = nowMs;
+    const b64 = previewCanvas.toDataURL("image/jpeg", 0.50);
+    fetch("/api/robot/frame", {
+      method: "POST",
+      headers: authHeaders(true),
+      body: JSON.stringify({ robot_id: robotId, image_b64: b64 }),
+    }).catch(() => {});
+  }
+
+  requestAnimationFrame(tick);
+}
+
+// Button handlers
+$("btnBle").onclick = async () => {
+  try {
+    if (ble.connected) {
+      await ble.disconnect();
+      $("btnBle").textContent = "ESP32 (BLE) ga ulanish";
+    } else {
+      await ble.connect();
+      $("btnBle").textContent = "ESP32 (BLE) ni uzish";
+    }
+  } catch (err) {
+    log("BLE xato: " + err.message);
+  }
+};
+
+$("btnSensors").onclick = startSensorsAndCamera;
+$("btnCalib").onclick = () => {
+  const ok = vision.calibrateRoad(simMode ? sim.canvas : $("camVideo"));
+  log(ok ? "Yo'l rangi kalibrovka qilindi" : "Kamera hali tayyor emas");
+};
+$("btnStop").onclick = () => {
+  fsm.stop("FAVQULODDA STOP (telefon)");
+  ble.sendLine("STOP");
+  log("FAVQULODDA STOP bosildi!");
+};
+
+$("btnTestLitter").onclick = async () => {
+  const pose = simMode ? sim.getPose() : gpsSmoother.getPose();
+  const lat = pose.initialized ? pose.lat : sim.lat;
+  const lon = pose.initialized ? pose.lon : sim.lon;
+  await captureAndEnqueueLitter({
+    lat, lon,
+    accuracyM: pose.initialized ? pose.accuracyM : 3.5,
+    headingDeg: simMode ? sim.headingDeg : fusion.headingDeg,
+    label: "test_bottle",
+    confidence: 0.99,
+    source: "manual_test",
+  });
+};
+
+// Simulation buttons
+$("btnSimToggle").onclick = () => {
+  simMode = !simMode;
+  $("simPanel").classList.toggle("show", simMode);
+  $("btnSimToggle").classList.toggle("primary", simMode);
+  $("btnSimToggle").textContent = simMode ? "SIM: YOQILGAN" : "Stol Simulyatsiyasi";
+  if (simMode) {
+    if (fsm.waypoints.length < 2) {
+      const a = { lat: sim.lat, lon: sim.lon, name: "A" };
+      const b = offsetLatLon(a.lat, a.lon, 32, 26);
+      fsm.setRoute([a, { lat: b.lat, lon: b.lon, name: "B" }], "SIM");
+    }
+    sim.seedForRoute(fsm.waypoints);
+    log("Stol Simulyatsiyasi yoqildi (Toshkent demo A→B)");
+  } else {
+    sim.simulateBadGps = false;
+    sim.simulateOffline4G = false;
+    sim.virtualObstacleActive = false;
+    updateRelayBadge();
+    fsm.stop("Simulyatsiya o'chirildi");
+  }
+};
+$("btnSimStart").onclick = () => {
+  if (fsm.waypoints.length >= 2) {
+    sim.spawnedForRouteKey = "";
+    sim.seedForRoute(fsm.waypoints);
+    fsm.wpIndex = 0;
+    fsm.start();
+    log("SIM A→B boshlandi");
+  }
+};
+$("btnSimObs").onclick = () => {
+  sim.virtualObstacleActive = !sim.virtualObstacleActive;
+  $("btnSimObs").classList.toggle("warn", sim.virtualObstacleActive);
+  log(sim.virtualObstacleActive ? "Virtual odam yo'lga chiqdi" : "Virtual odam ketdi");
+};
+$("btnSimBadGps").onclick = () => {
+  sim.simulateBadGps = !sim.simulateBadGps;
+  $("btnSimBadGps").classList.toggle("danger", sim.simulateBadGps);
+  log(sim.simulateBadGps ? "GPS xatosi (>12m) yoqildi" : "GPS normal holatga qaytdi");
+};
+$("btnSimOffline").onclick = () => {
+  sim.simulateOffline4G = !sim.simulateOffline4G;
+  $("btnSimOffline").classList.toggle("warn", sim.simulateOffline4G);
+  updateRelayBadge();
+  log(sim.simulateOffline4G ? "4G uzilish simulyatsiyasi ON (navbatga yig'iladi)" : "4G tiklandi — navbat sinxronlanmoqda");
+  if (!sim.simulateOffline4G) queue.flush();
+};
+
+$("btnSaveLocalCfg").onclick = () => {
+  robotId = $("cfgRobotId").value.trim() || "robot-1";
+  authToken = $("cfgAuthToken").value.trim();
+  const maxAcc = Number($("cfgMaxAcc").value) || 12;
+  const litPause = Number($("cfgLitPause").value) || 1.2;
+  const obsWait = Number($("cfgObsWait").value) || 4.0;
+  const maxVx = Number($("cfgMaxVx").value) || 0.30;
+  fsm.updateConfig({ maxGpsAccuracyM: maxAcc, litterPauseS: litPause, obstacleWaitS: obsWait, maxLinearMps: maxVx });
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ robotId, authToken, maxAcc, litPause, obsWait, maxVx }));
+  connectRelay();
+  log("Sozlamalar saqlandi");
+};
+
+connectRelay();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

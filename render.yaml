@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: street-robot-relay
+    runtime: python
+    plan: free
+    buildCommand: pip install -r street_robot/requirements.txt
+    startCommand: uvicorn server:app --app-dir street_robot --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.11
+      - key: TG_BOT_TOKEN
+        sync: false
+      - key: TG_CHAT_ID
+        sync: false
+      - key: STREET_AUTH_TOKEN
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_KEY
+        sync: false

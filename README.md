@@ -40,6 +40,7 @@
 
 | Sana | Yangilik / O‘zgarish | Amaliy Foyda va Natija |
 | :--- | :--- | :--- |
+| **2026-12-27** | **Smartfon + GPS + Chiqindi Aniqlash + Telegram Bot (`street_robot/`)** | Mavjud `210×165 mm` 4WD Mecanum korpus uchun Android Chrome PWA (`/robot`), Operator Leaflet xaritasi (`/operator`), Python Relay + SQLite + Telegram `sendPhoto`/`sendLocation` server, Dual-Bridge ESP32-S3 firmvare (BLE asosiy + Wi-Fi HTTPS zaxira), oflayn `IndexedDB` navbat, stol simulyatori va `3 mm` fanera smartfon tutqich DXF qo‘shildi |
 | **2026-12-25** | **README vitrina va Changelog bo‘limi** | Barcha imkoniyatlar, o‘lchangan ko‘rsatkichlar va ularning real foydasi bitta sahifada jamlandi; har bir keyingi yangilanish shu yerga qo‘shiladi |
 | **2026-12-25** | **GitHub repository yaratildi (`pi4-delivery-robot`)** | `pi4_delivery_dashboard/`, firmware, CAD va ROS 2 Docker muhiti xavfsiz `.gitignore` (maxfiy `wifi_secrets.h` siz) bilan versiya nazoratiga olindi |
 | **2026-12-25** | **Interaktiv xarita tozalagich (`Avto-Tozalash`, `O'chirgich`, `Ortga`)** | Xaritani qayta skanerlamasdan keraksiz shovqin nuqtalarini o‘chirish va 10 qadamgacha bekor qilish imkoniyati qo‘shildi |

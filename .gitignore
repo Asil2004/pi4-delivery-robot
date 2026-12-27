@@ -4,6 +4,9 @@ wifi_secrets.h
 .env.*
 *.pem
 *.key
+street_robot/config.local.json
+street_robot/data/
+street_robot/tools/
 
 # Python & caches
 __pycache__/
