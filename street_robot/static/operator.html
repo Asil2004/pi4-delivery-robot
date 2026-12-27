@@ -406,8 +406,10 @@ function upsertLitter(item) {
 }
 
 function renderLitterList() {
-  const items = Array.from(litterData.values()).sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
-  $("litCount").textContent = items.length;
+  const items = Array.from(litterData.values())
+    .sort((a, b) => (b.created_at || 0) - (a.created_at || 0))
+    .slice(0, 150);
+  $("litCount").textContent = litterData.size;
   const list = $("litterList");
   list.innerHTML = "";
   items.forEach((item) => {
@@ -498,7 +500,15 @@ function updateTelemetry(t) {
       robotAccCircle.setLatLng([t.lat, t.lon]).setRadius(Math.max(1, Number(t.accuracy_m || 2)));
     }
     lastRobotLatLng = [t.lat, t.lon];
-    trailLine.addLatLng([t.lat, t.lon]);
+    // Cap trail polyline to latest 300 points so long runs stay silky smooth
+    const trailPts = trailLine.getLatLngs();
+    if (trailPts.length >= 300) {
+      trailPts.shift();
+      trailPts.push([t.lat, t.lon]);
+      trailLine.setLatLngs(trailPts);
+    } else {
+      trailLine.addLatLng([t.lat, t.lon]);
+    }
   }
 
   $("stReason").textContent = t.reason || "--";

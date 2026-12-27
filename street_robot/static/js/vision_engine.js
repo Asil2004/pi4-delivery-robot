@@ -71,6 +71,13 @@ export class VisionEngine {
     this.cocoStatus = "yuklanmagan"; // yuklanmagan | yuklanmoqda | tayyor | oflayn
     this.cocoBusy = false;
     this.lastCocoMs = 0;
+
+    // Pre-allocated typed buffers reused every vision tick (zero GC stutter!)
+    this._freeCnt = new Int32Array(NUM_SECTORS);
+    this._totCnt = new Int32Array(NUM_SECTORS);
+    this._anomalyMask = new Uint8Array(ANALYZE_W * ANALYZE_H);
+    this._blobGrid = new Uint8Array(20 * 15);
+    this._blobVisited = new Uint8Array(20 * 15);
   }
 
   setMinConf(val) {
@@ -131,11 +138,11 @@ export class VisionEngine {
   }
 
   /**
-   * Analyzes a video or canvas element. Returns { sectors, hasHazard, litterCandidate, detections, simHint }.
+   * Analyzes a video or canvas element. Returns { sectors, hasHazard, litterCandidate, detections, nearFreePct, cliffRisk }.
    */
-  analyze(sourceEl, simExtraDetections = null) {
+  analyze(sourceEl, simExtraDetections = null, allowAi = true) {
     if (!sourceEl) {
-      return { sectors: this.sectors, hasHazard: false, litterCandidate: null, detections: [] };
+      return { sectors: this.sectors, hasHazard: false, litterCandidate: null, detections: [], nearFreePct: 100, cliffRisk: false };
     }
     this.ctx.drawImage(sourceEl, 0, 0, ANALYZE_W, ANALYZE_H);
     const img = this.ctx.getImageData(0, 0, ANALYZE_W, ANALYZE_H).data;
@@ -148,9 +155,12 @@ export class VisionEngine {
     const roiBottom = ANALYZE_H - 2;
     const sectorW = ANALYZE_W / NUM_SECTORS;
 
-    const freeCnt = new Int32Array(NUM_SECTORS);
-    const totCnt = new Int32Array(NUM_SECTORS);
-    const anomalyMask = new Uint8Array(ANALYZE_W * ANALYZE_H);
+    const freeCnt = this._freeCnt;
+    const totCnt = this._totCnt;
+    const anomalyMask = this._anomalyMask;
+    freeCnt.fill(0);
+    totCnt.fill(0);
+    anomalyMask.fill(0);
 
     // Near-field bumper strip (y = 78%..98%, x = 24%..76%) for ariq / curb drop-off
     const nearY0 = Math.floor(ANALYZE_H * 0.78);
@@ -228,9 +238,9 @@ export class VisionEngine {
       if (this.blobStreak === 0) this.lastBlobCandidate = null;
     }
 
-    // Trigger async COCO-SSD inference on 320x240 canvas (~every 850 ms) without starving FPS
+    // Trigger async COCO-SSD inference on 320x240 canvas (~every 850 ms) only when FPS allows
     const nowMs = performance.now();
-    if (this.cocoModel && !this.cocoBusy && (nowMs - this.lastCocoMs) > 850) {
+    if (allowAi && this.cocoModel && !this.cocoBusy && (nowMs - this.lastCocoMs) > 850) {
       this.cocoBusy = true;
       this.lastCocoMs = nowMs;
       this.aiCtx.drawImage(sourceEl, 0, 0, AI_W, AI_H);
@@ -312,7 +322,15 @@ export class VisionEngine {
     const rows = Math.floor((yEnd - yStart) / cell);
     if (cols <= 2 || rows <= 2) return null;
 
-    const grid = new Uint8Array(cols * rows);
+    const gridSize = cols * rows;
+    if (this._blobGrid.length < gridSize) {
+      this._blobGrid = new Uint8Array(gridSize);
+      this._blobVisited = new Uint8Array(gridSize);
+    }
+    const grid = this._blobGrid;
+    const visited = this._blobVisited;
+    grid.fill(0, 0, gridSize);
+    visited.fill(0, 0, gridSize);
     for (let gy = 0; gy < rows; gy++) {
       for (let gx = 0; gx < cols; gx++) {
         let hits = 0;
@@ -330,7 +348,6 @@ export class VisionEngine {
     }
 
     // BFS connected components for isolated compact anomalies
-    const visited = new Uint8Array(cols * rows);
     let best = null;
     for (let gy = 0; gy < rows; gy++) {
       for (let gx = 0; gx < cols; gx++) {

@@ -327,6 +327,28 @@ class StreetRobotServerTests(unittest.TestCase):
         self.assertEqual(gheaders["content-type"], "image/jpeg")
         self.assertEqual(gbytes, fake_jpeg)
 
+    def test_store_prune_old_reports_cleans_db_and_photos(self):
+        store = self.app.state.store
+        for i in range(5):
+            store.save_litter_report(
+                {
+                    "id": f"prune_test_{i}",
+                    "robot_id": "robot-1",
+                    "created_at": 1000.0 + i,
+                    "lat": 41.311,
+                    "lon": 69.240,
+                    "label": "bottle",
+                },
+                b"\xff\xd8\xff\xe0" + bytes([i]) * 8 + b"\xff\xd9",
+            )
+        removed = store.prune_old_reports(max_keep=2)
+        self.assertEqual(removed, 3)
+        remaining = store.list_litter_reports(limit=20)
+        self.assertEqual(len(remaining), 2)
+        self.assertEqual([r["id"] for r in remaining], ["prune_test_4", "prune_test_3"])
+        self.assertIsNone(store.get_photo_abspath("prune_test_0"))
+        self.assertIsNotNone(store.get_photo_abspath("prune_test_4"))
+
 
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(StreetRobotServerTests)

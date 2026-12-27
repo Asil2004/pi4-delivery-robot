@@ -1,4 +1,8 @@
-const CACHE_NAME = "street-robot-v2";
+const SHELL_CACHE = "street-robot-shell-v3";
+const AI_CACHE = "street-robot-ai-v1";
+const KEEP_CACHES = new Set([SHELL_CACHE, AI_CACHE]);
+const MAX_AI_CACHE_ENTRIES = 40;
+
 const APP_SHELL = [
   "/robot",
   "/manifest.json",
@@ -12,35 +16,55 @@ const APP_SHELL = [
   "/static/js/sim_world.js",
 ];
 
+async function pruneOldCaches() {
+  const keys = await caches.keys();
+  await Promise.all(keys.filter((k) => !KEEP_CACHES.has(k)).map((k) => caches.delete(k)));
+  const aiCache = await caches.open(AI_CACHE);
+  const aiKeys = await aiCache.keys();
+  if (aiKeys.length > MAX_AI_CACHE_ENTRIES) {
+    await Promise.all(aiKeys.slice(0, aiKeys.length - MAX_AI_CACHE_ENTRIES).map((req) => aiCache.delete(req)));
+  }
+}
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).catch(() => {})
+    caches.open(SHELL_CACHE).then((cache) => cache.addAll(APP_SHELL)).catch(() => {})
   );
   self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-    )
-  );
+  event.waitUntil(pruneOldCaches());
   self.clients.claim();
+});
+
+self.addEventListener("message", (event) => {
+  const msg = event.data || {};
+  if (msg.type === "PRUNE_CACHE") {
+    event.waitUntil(pruneOldCaches());
+  } else if (msg.type === "CLEAR_SHELL_CACHE") {
+    event.waitUntil(
+      caches.delete(SHELL_CACHE)
+        .then(() => caches.open(SHELL_CACHE).then((c) => c.addAll(APP_SHELL)))
+        .then(() => pruneOldCaches())
+        .catch(() => {})
+    );
+  }
 });
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  // Never cache API calls or SSE streams
+  // Never cache API calls, MJPEG streams, SSE, or litter photos
   if (url.pathname.startsWith("/api/")) return;
 
-  // Cache TF.js / COCO-SSD CDN bundles opportunistically for offline reuse
+  // Cache TF.js / COCO-SSD CDN bundles in AI_CACHE for 100% offline reuse
   const isTfCdn = url.hostname.includes("cdn.jsdelivr.net") ||
                   url.hostname.includes("storage.googleapis.com") ||
                   url.hostname.includes("tfhub.dev");
 
   if (isTfCdn) {
     event.respondWith(
-      caches.open(CACHE_NAME).then(async (cache) => {
+      caches.open(AI_CACHE).then(async (cache) => {
         const cached = await cache.match(event.request);
         if (cached) return cached;
         try {
@@ -61,7 +85,7 @@ self.addEventListener("fetch", (event) => {
         .then((resp) => {
           if (resp.ok) {
             const copy = resp.clone();
-            caches.open(CACHE_NAME).then((c) => c.put(event.request, copy)).catch(() => {});
+            caches.open(SHELL_CACHE).then((c) => c.put(event.request, copy)).catch(() => {});
           }
           return resp;
         })

@@ -144,7 +144,39 @@ class StreetStore:
                 conn.close()
 
         saved = self.get_litter_report(report_id) or self._row_to_dict(record)
+        if inserted:
+            self.prune_old_reports(max_keep=200)
         return saved, inserted
+
+    def prune_old_reports(self, max_keep: int = 200) -> int:
+        """Removes oldest litter rows and photo files beyond max_keep to keep disk lean."""
+        max_keep = max(1, int(max_keep))
+        removed_paths: list[str] = []
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    "SELECT id, photo_path FROM litter_reports ORDER BY created_at DESC LIMIT -1 OFFSET ?",
+                    (max_keep,),
+                ).fetchall()
+                if not rows:
+                    return 0
+                ids = [r["id"] for r in rows]
+                removed_paths = [r["photo_path"] for r in rows if r["photo_path"]]
+                placeholders = ",".join("?" for _ in ids)
+                conn.execute(f"DELETE FROM litter_reports WHERE id IN ({placeholders})", ids)
+                conn.commit()
+            finally:
+                conn.close()
+
+        for fname in removed_paths:
+            candidate = os.path.abspath(os.path.join(self.photos_dir, os.path.basename(fname)))
+            if os.path.commonpath([self.photos_dir, candidate]) == self.photos_dir and os.path.isfile(candidate):
+                try:
+                    os.remove(candidate)
+                except OSError:
+                    pass
+        return len(removed_paths)
 
     def update_tg_status(self, report_id: str, sent: bool, error: str = "") -> None:
         with self._lock:

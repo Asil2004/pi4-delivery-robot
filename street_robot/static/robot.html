@@ -86,7 +86,10 @@
       <button id="btnAutoBot" class="success">Avto-Bot: ON</button>
       <button id="btnTestLitter" class="warn">Test Chiqindi Rasm</button>
     </div>
-    <button id="btnCalib" style="width:100%;margin-top:6px">Yo'lni Kalibrovka</button>
+    <div class="btn-row">
+      <button id="btnCalib" style="width:100%;margin-top:6px">Yo'lni Kalibrovka</button>
+      <button id="btnCleanCache" style="width:100%;margin-top:6px">🧹 Keshni Tozalash</button>
+    </div>
     <div class="sim-panel" id="simPanel">
       <button id="btnSimStart" class="success" style="flex:1">SIM START (A→B)</button>
       <button id="btnSimObs" style="flex:1">Odam Qo'yish</button>
@@ -315,6 +318,55 @@ async function acquireWakeLock() {
   }
 }
 
+const ROUTE_STORAGE_KEY = "street_robot_last_route";
+let telemetryInFlight = false;
+
+function restoreOfflineRoute() {
+  try {
+    const raw = localStorage.getItem(ROUTE_STORAGE_KEY);
+    if (!raw) return;
+    const r = JSON.parse(raw);
+    if (r && Array.isArray(r.waypoints) && r.waypoints.length >= 2) {
+      fsm.setRoute(r.waypoints, r.mode || "A_TO_B");
+      sim.seedForRoute(r.waypoints);
+      log(`Oflayn marshrut tiklandi: ${r.waypoints.length} nuqta`);
+    }
+  } catch (_e) {}
+}
+
+function saveOfflineRoute(route) {
+  try {
+    if (route && Array.isArray(route.waypoints) && route.waypoints.length >= 2) {
+      localStorage.setItem(ROUTE_STORAGE_KEY, JSON.stringify({
+        waypoints: route.waypoints,
+        mode: route.mode || "A_TO_B",
+      }));
+    }
+  } catch (_e) {}
+}
+
+function runHousekeeping(manual = false) {
+  try {
+    const logEl = $("logBox");
+    while (logEl.children.length > 40) logEl.removeChild(logEl.firstChild);
+    if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+      navigator.serviceWorker.controller.postMessage({
+        type: manual ? "CLEAR_SHELL_CACHE" : "PRUNE_CACHE",
+      });
+    }
+    queue.pruneExpired().catch(() => {});
+    if (manual) log("🧹 Kesh/xotira tozalandi (oflayn rasmlar saqlandi)");
+  } catch (_e) {}
+}
+
+// Periodic auto-cleanup every 3 minutes + re-acquire WakeLock when returning to tab
+setInterval(() => runHousekeeping(false), 180000);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && sensorsActive) {
+    acquireWakeLock();
+  }
+});
+
 // SSE Relay Connection
 function connectRelay() {
   if (eventSource) {
@@ -328,6 +380,8 @@ function connectRelay() {
     relayOnline = true;
     updateRelayBadge();
     log("Relay Serverga ulandi");
+    // Immediately flush any queued offline photos + GPS once online!
+    queue.flush();
   };
   eventSource.onerror = () => {
     relayOnline = false;
@@ -339,6 +393,7 @@ function connectRelay() {
       if (data.config) applyRemoteConfig(data.config);
       if (data.route && data.route.waypoints) {
         fsm.setRoute(data.route.waypoints, data.route.mode || "A_TO_B");
+        saveOfflineRoute(data.route);
         sim.seedForRoute(data.route.waypoints);
         log(`Marshrut yuklandi: ${data.route.waypoints.length} nuqta`);
       }
@@ -351,6 +406,7 @@ function connectRelay() {
     try {
       const r = JSON.parse(ev.data);
       if (fsm.setRoute(r.waypoints, r.mode || "A_TO_B")) {
+        saveOfflineRoute(r);
         sim.seedForRoute(r.waypoints);
         log(`Yangi marshrut olindi: ${r.waypoints.length} nuqta`);
       }
@@ -599,7 +655,8 @@ let idleLitterLastLabel = "";
 let idleLitterLastPos = null;
 
 async function captureAndEnqueueLitter(capEvent) {
-  const imageB64 = previewCanvas.toDataURL("image/jpeg", 0.78);
+  // Compact JPEG (~25-35 KB) so 100+ offline photos fit effortlessly in IndexedDB
+  const imageB64 = previewCanvas.toDataURL("image/jpeg", 0.68);
   const report = {
     id: `lit_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     robot_id: robotId,
@@ -645,7 +702,8 @@ function tick() {
     sourceEl = $("camVideo");
     if ((nowMs - lastVisionMs) >= 100) {
       lastVisionMs = nowMs;
-      analysis = vision.analyze(sourceEl);
+      const allowAi = currentFps === 0 || currentFps >= 8;
+      analysis = vision.analyze(sourceEl, null, allowAi);
       lastAnalysis = analysis;
       ranVisionThisTick = true;
     }
@@ -771,12 +829,16 @@ function tick() {
   $("sCmd").textContent = `${out.vx.toFixed(2)}, ${out.vy.toFixed(2)}, ${out.wz.toFixed(2)}`;
   $("sTimer").textContent = out.waitRemainingS > 0 ? `${out.waitRemainingS.toFixed(1)} s` : (simMode ? "SIM" : "LIVE");
 
-  // Push telemetry (~3 Hz)
-  if ((nowMs - lastTelemetryMs) > 330 && navigator.onLine && !sim.simulateOffline4G) {
+  // Push telemetry (~3 Hz) ONLY when online, with single-in-flight & 2.5 s timeout
+  if (!telemetryInFlight && relayOnline && (nowMs - lastTelemetryMs) > 330 && navigator.onLine && !sim.simulateOffline4G) {
     lastTelemetryMs = nowMs;
+    telemetryInFlight = true;
+    const tCtrl = new AbortController();
+    const tTimer = setTimeout(() => tCtrl.abort(), 2500);
     fetch("/api/robot/telemetry", {
       method: "POST",
       headers: authHeaders(true),
+      signal: tCtrl.signal,
       body: JSON.stringify({
         robot_id: robotId,
         lat: pose.initialized ? pose.lat : null,
@@ -801,24 +863,29 @@ function tick() {
         queue_len: queue.pendingCount,
         ts: Date.now(),
       }),
-    }).catch(() => {});
+    })
+      .catch(() => {})
+      .finally(() => { clearTimeout(tTimer); telemetryInFlight = false; });
   }
 
-  // Fast binary JPEG stream upload (~10 FPS with single-in-flight backpressure)
-  if (sourceEl && !frameUploading && (nowMs - lastFrameMs) > 90 && navigator.onLine && !sim.simulateOffline4G) {
+  // Fast binary JPEG stream upload (~10 FPS, online-only, 3 s AbortController timeout)
+  if (sourceEl && relayOnline && !frameUploading && (nowMs - lastFrameMs) > 90 && navigator.onLine && !sim.simulateOffline4G) {
     lastFrameMs = nowMs;
     frameUploading = true;
     streamCtx.drawImage(previewCanvas, 0, 0, streamCanvas.width, streamCanvas.height);
     streamCanvas.toBlob(
       (blob) => {
         if (!blob) { frameUploading = false; return; }
+        const fCtrl = new AbortController();
+        const fTimer = setTimeout(() => fCtrl.abort(), 3000);
         fetch(`/api/robot/frame_bin?${tokenQuery()}`, {
           method: "POST",
           headers: authToken ? { "Content-Type": "image/jpeg", "X-Auth-Token": authToken } : { "Content-Type": "image/jpeg" },
           body: blob,
+          signal: fCtrl.signal,
         })
           .catch(() => {})
-          .finally(() => { frameUploading = false; });
+          .finally(() => { clearTimeout(fTimer); frameUploading = false; });
       },
       "image/jpeg",
       0.45
@@ -854,6 +921,7 @@ $("btnCalib").onclick = () => {
   const ok = vision.calibrateRoad(simMode ? sim.canvas : $("camVideo"));
   log(ok ? "Yo'l rangi kalibrovka qilindi" : "Kamera hali tayyor emas");
 };
+$("btnCleanCache").onclick = () => runHousekeeping(true);
 $("btnStop").onclick = () => {
   fsm.stop("FAVQULODDA STOP (telefon)");
   ble.sendLine("STOP");
@@ -938,6 +1006,7 @@ $("btnSaveLocalCfg").onclick = () => {
   log(`Sozlamalar saqlandi (min chiqindi: ${Math.round(minConf * 100)}%)`);
 };
 
+restoreOfflineRoute();
 connectRelay();
 requestAnimationFrame(tick);
 </script>
