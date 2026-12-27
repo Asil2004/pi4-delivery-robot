@@ -97,6 +97,12 @@ export class HeadingFusion {
     return this.headingDeg;
   }
 
+  calibrateStationaryGyro(gyroZDps, isStationary) {
+    if (!isStationary || !Number.isFinite(gyroZDps)) return;
+    if (Math.abs(gyroZDps) > 3.0) return; // Ignore real bumps/handling
+    this.gyroBiasDps = clamp(this.gyroBiasDps * 0.98 + gyroZDps * 0.02, -3.0, 3.0);
+  }
+
   updateCompass(compassDeg, weight = null) {
     if (!Number.isFinite(compassDeg)) return this.headingDeg;
     const meas = wrapDeg360(compassDeg);
@@ -128,58 +134,95 @@ export class HeadingFusion {
 }
 
 /**
- * 2D GPS smoother with dead-reckoning prediction between 1 Hz GPS fixes.
+ * 2D Kalman GPS filter with Zero-Velocity Update (ZUPT) and multipath outlier rejection.
+ * When stationary, variance stays tight (tiny Q) so repeated fixes average down jitter.
  */
 export class GpsSmoother {
   constructor() {
-    this.initialized = false;
-    this.lat = 0.0;
-    this.lon = 0.0;
-    this.accuracyM = 999.0;
-    this.lastFixTs = 0;
+    this.reset();
   }
 
   reset() {
     this.initialized = false;
+    this.lat = 0.0;
+    this.lon = 0.0;
+    this.varM2 = 999.0 * 999.0;
     this.accuracyM = 999.0;
+    this.rawAccuracyM = 999.0;
+    this.rejectedCount = 0;
+    this.consecutiveOutliers = 0;
     this.lastFixTs = 0;
   }
 
-  predictMotion(speedMps, headingDeg, dtS) {
+  predictMotion(speedMps, headingDeg, dtS, isStationary = null) {
     if (!this.initialized || !Number.isFinite(dtS) || dtS <= 0 || dtS > 0.5) return;
-    if (Math.abs(speedMps) < 0.01) return;
+    const stationary = isStationary !== null ? Boolean(isStationary) : Math.abs(speedMps) < 0.01;
+    if (stationary) {
+      // ZUPT: robot is still — do not wander; add minimal drift process noise
+      this.varM2 += 0.002 * dtS;
+      this.accuracyM = Math.sqrt(Math.max(0.25, this.varM2));
+      return;
+    }
     const dist = speedMps * dtS;
     const rad = headingDeg * DEG2RAD;
     const next = offsetLatLon(this.lat, this.lon, dist * Math.cos(rad), dist * Math.sin(rad));
     this.lat = next.lat;
     this.lon = next.lon;
+    this.varM2 += (0.12 + 0.65 * speedMps * speedMps) * dtS;
+    this.accuracyM = Math.sqrt(Math.max(0.25, this.varM2));
   }
 
   updateFix(lat, lon, accuracyM, tsMs = Date.now()) {
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) return this.getPose();
     const acc = Number.isFinite(accuracyM) && accuracyM > 0 ? accuracyM : 15.0;
+    this.rawAccuracyM = acc;
+
     if (!this.initialized) {
       this.lat = lat;
       this.lon = lon;
-      this.accuracyM = acc;
+      this.varM2 = Math.max(0.25, acc * acc);
+      this.accuracyM = Math.sqrt(this.varM2);
       this.lastFixTs = tsMs;
+      this.consecutiveOutliers = 0;
       this.initialized = true;
       return this.getPose();
     }
-    // Jump directly if distance is large (>25 m) to avoid dragging from stale location
-    const jump = haversineMeters(this.lat, this.lon, lat, lon);
-    if (jump > 25.0) {
-      this.lat = lat;
-      this.lon = lon;
-      this.accuracyM = acc;
-      this.lastFixTs = tsMs;
+
+    const dtSinceFix = Math.max(0.0, (tsMs - this.lastFixTs) / 1000.0);
+
+    // Reject degraded cell/Wi-Fi fallback spikes when we already hold a tight GNSS lock
+    if (acc > 25.0 && this.accuracyM < 10.0 && dtSinceFix < 8.0) {
+      this.rejectedCount += 1;
       return this.getPose();
     }
-    // Inverse-variance blend weighted by reported GPS accuracy
-    const alpha = clamp(1.0 / (1.0 + (acc / 4.0) ** 2), 0.15, 0.85);
-    this.lat = this.lat + alpha * (lat - this.lat);
-    this.lon = this.lon + alpha * (lon - this.lon);
-    this.accuracyM = acc;
+
+    const jump = haversineMeters(this.lat, this.lon, lat, lon);
+    const maxSpeedMps = 2.5;
+    const maxPlausibleJump = Math.max(6.0, 3.0 * Math.sqrt(this.varM2 + acc * acc) + maxSpeedMps * dtSinceFix);
+
+    if (jump > maxPlausibleJump) {
+      this.consecutiveOutliers += 1;
+      if (this.consecutiveOutliers < 3) {
+        this.rejectedCount += 1;
+        return this.getPose();
+      }
+      // 3 consecutive fixes confirm a genuine relocation -> re-initialize cleanly
+      this.lat = lat;
+      this.lon = lon;
+      this.varM2 = Math.max(0.25, acc * acc);
+      this.accuracyM = Math.sqrt(this.varM2);
+      this.lastFixTs = tsMs;
+      this.consecutiveOutliers = 0;
+      return this.getPose();
+    }
+
+    this.consecutiveOutliers = 0;
+    const R = Math.max(0.25, acc * acc);
+    const K = clamp(this.varM2 / (this.varM2 + R), 0.04, 0.92);
+    this.lat = this.lat + K * (lat - this.lat);
+    this.lon = this.lon + K * (lon - this.lon);
+    this.varM2 = Math.max(0.25, (1.0 - K) * this.varM2);
+    this.accuracyM = Math.sqrt(this.varM2);
     this.lastFixTs = tsMs;
     return this.getPose();
   }
@@ -190,6 +233,8 @@ export class GpsSmoother {
       lat: this.lat,
       lon: this.lon,
       accuracyM: this.accuracyM,
+      rawAccuracyM: this.rawAccuracyM,
+      rejectedCount: this.rejectedCount,
       lastFixTs: this.lastFixTs,
     };
   }

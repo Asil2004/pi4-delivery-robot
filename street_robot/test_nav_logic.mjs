@@ -3,6 +3,7 @@
  */
 import assert from "node:assert/strict";
 import {
+  GpsSmoother,
   HeadingFusion,
   computeRouteControl,
   haversineMeters,
@@ -138,6 +139,52 @@ run("4G offline continues navigating, BLE loss and GPS >12m trigger SAFETY_STOP"
   out = fsm.step({ pose: goodPose, sectors: [100, 100, 100, 100, 100], bleConnected: false, relayOnline: true }, 0.1);
   assert.equal(out.state, STATE.SAFETY_STOP);
   assert.equal(out.vx, 0);
+});
+
+run("2D Kalman GPS filter rejects multipath spike and shrinks stationary accuracy", () => {
+  const kf = new GpsSmoother();
+  const base = { lat: 41.311081, lon: 69.240562 };
+  kf.updateFix(base.lat, base.lon, 3.0, 1000);
+  const acc0 = kf.getPose().accuracyM;
+
+  // Repeated stationary fixes shrink variance monotonically via ZUPT
+  for (let i = 1; i <= 5; i++) {
+    kf.predictMotion(0.0, 0.0, 0.25, true);
+    kf.updateFix(base.lat, base.lon, 3.0, 1000 + i * 1000);
+  }
+  const settled = kf.getPose();
+  assert.ok(settled.accuracyM < acc0 && settled.accuracyM < 2.0, `expected tightened accuracy, got ${settled.accuracyM}`);
+
+  // Single +20 m multipath spike MUST be rejected
+  const spike = offsetLatLon(base.lat, base.lon, 20.0, 0.0);
+  kf.updateFix(spike.lat, spike.lon, 3.0, 7000);
+  const afterSpike = kf.getPose();
+  assert.equal(afterSpike.rejectedCount, 1, "expected 1 rejected multipath spike");
+  assert.ok(haversineMeters(base.lat, base.lon, afterSpike.lat, afterSpike.lon) < 0.5, "position must not jump on single spike");
+});
+
+run("inverse-variance litter GPS favors tight ±2m fix over noisy ±10m fix", () => {
+  const fsm = new MissionController({ litterPauseS: 1.2, litterCaptureAtS: 0.95 });
+  const a = { lat: 41.311081, lon: 69.240562, name: "A" };
+  const b = offsetLatLon(a.lat, a.lon, 40, 0);
+  const noisy = offsetLatLon(a.lat, a.lon, 10.0, 0.0);
+  fsm.setRoute([a, { ...b, name: "B" }]);
+  fsm.start(0);
+
+  const tightPose = { initialized: true, lat: a.lat, lon: a.lon, accuracyM: 2.0, headingDeg: 0 };
+  const noisyPose = { initialized: true, lat: noisy.lat, lon: noisy.lon, accuracyM: 10.0, headingDeg: 0 };
+  const baseIn = { sectors: [100, 100, 100, 100, 100], hasHazard: false, bleConnected: true, relayOnline: true };
+
+  fsm.step({ ...baseIn, pose: tightPose, litterCandidate: { label: "cup", confidence: 0.9, source: "coco" } }, 0.1);
+  let captured = null;
+  for (let i = 0; i < 12; i++) {
+    const p = i % 2 === 0 ? tightPose : noisyPose;
+    const out = fsm.step({ ...baseIn, pose: p }, 0.1);
+    if (out.captureLitter) captured = out.captureLitter;
+  }
+  assert.ok(captured !== null);
+  const errFromTight = haversineMeters(a.lat, a.lon, captured.lat, captured.lon);
+  assert.ok(errFromTight < 1.5, `expected weighted pin near tight fix (<1.5 m), got ${errFromTight.toFixed(2)} m`);
 });
 
 console.log("ALL JS NAV/FSM TESTS PASSED");

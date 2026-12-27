@@ -189,6 +189,10 @@ let lastLoopMs = performance.now();
 let lastTelemetryMs = 0;
 let lastFrameMs = 0;
 let lastSpeedCmd = 0;
+let lastWzCmd = 0;
+let gpsWatchId = null;
+let lastGpsWallMs = 0;
+let gpsWatchdogTimer = null;
 let pc = null; // WebRTC PeerConnection
 
 function log(msg) {
@@ -394,11 +398,18 @@ async function startSensorsAndCamera() {
     $("camVideo").srcObject = stream;
     await $("camVideo").play();
 
-    // GPS
-    if ("geolocation" in navigator) {
-      navigator.geolocation.watchPosition(
+    // High-accuracy zero-cache GPS with 6 s auto-restart watchdog
+    const startGpsWatch = () => {
+      if (!("geolocation" in navigator)) return;
+      if (gpsWatchId !== null) {
+        navigator.geolocation.clearWatch(gpsWatchId);
+        gpsWatchId = null;
+      }
+      lastGpsWallMs = Date.now();
+      gpsWatchId = navigator.geolocation.watchPosition(
         (pos) => {
           if (simMode) return;
+          lastGpsWallMs = Date.now();
           const { latitude, longitude, accuracy, heading, speed } = pos.coords;
           gpsSmoother.updateFix(latitude, longitude, accuracy, pos.timestamp || Date.now());
           if (Number.isFinite(heading) && Number.isFinite(speed)) {
@@ -406,9 +417,18 @@ async function startSensorsAndCamera() {
           }
         },
         (err) => log("GPS xato: " + err.message),
-        { enableHighAccuracy: true, maximumAge: 500, timeout: 10000 }
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
       );
-    }
+    };
+    startGpsWatch();
+    if (gpsWatchdogTimer) clearInterval(gpsWatchdogTimer);
+    gpsWatchdogTimer = setInterval(() => {
+      if (simMode || !sensorsActive) return;
+      if (lastGpsWallMs && (Date.now() - lastGpsWallMs) > 6000) {
+        log("GPS jim qoldi (>6s) — qayta ishga tushirilmoqda");
+        startGpsWatch();
+      }
+    }, 3000);
 
     // Compass (true north absolute)
     const onOrient = (ev) => {
@@ -433,6 +453,8 @@ async function startSensorsAndCamera() {
       const rr = ev.rotationRate;
       if (rr && typeof rr.alpha === "number") {
         // Phone flat: CCW yaw rate is +alpha, clockwise compass rate is -alpha
+        const isStill = Math.abs(lastSpeedCmd) < 0.01 && Math.abs(lastWzCmd) < 0.05;
+        fusion.calibrateStationaryGyro(-rr.alpha, isStill);
         fusion.predictGyro(-rr.alpha, dt);
       }
     }, true);
@@ -574,12 +596,13 @@ function tick() {
     previewCtx.fillText("Kamera yoki Stol Simulyatsiyasini yoqing", previewCanvas.width / 2, previewCanvas.height / 2);
   }
 
-  // Current pose
+  // Current pose (2D Kalman + ZUPT)
   let pose;
+  const isStationary = Math.abs(lastSpeedCmd) < 0.01 && Math.abs(lastWzCmd) < 0.05;
   if (simMode) {
     pose = sim.getPose();
   } else {
-    gpsSmoother.predictMotion(lastSpeedCmd, fusion.headingDeg, dtS);
+    gpsSmoother.predictMotion(lastSpeedCmd, fusion.headingDeg, dtS, isStationary);
     const gp = gpsSmoother.getPose();
     pose = { ...gp, headingDeg: fusion.headingDeg };
   }
@@ -602,6 +625,7 @@ function tick() {
     dtS
   );
   lastSpeedCmd = out.vx;
+  lastWzCmd = out.wz;
 
   if (simMode) {
     sim.stepKinematics(out.vx, out.wz, dtS);
@@ -621,12 +645,17 @@ function tick() {
     out.state === STATE.LITTER_PAUSE || out.state === STATE.OBSTACLE_WAIT ? "#e3b341" : "var(--txt)";
   $("stReason").textContent = out.reason;
 
-  $("bGps").textContent = pose.initialized ? `GPS ±${pose.accuracyM.toFixed(1)}m` : "GPS: kutilmoqda";
+  const rawAcc = Number.isFinite(pose.rawAccuracyM) && pose.rawAccuracyM < 900 ? pose.rawAccuracyM : pose.accuracyM;
+  $("bGps").textContent = pose.initialized
+    ? (simMode ? `GPS ±${pose.accuracyM.toFixed(1)}m` : `GPS ±${pose.accuracyM.toFixed(1)}m (xom ±${rawAcc.toFixed(1)}m)`)
+    : "GPS: kutilmoqda";
   $("bGps").className = "badge " + (pose.initialized && pose.accuracyM <= fsm.cfg.maxGpsAccuracyM ? "ok" : "err");
   $("bAi").textContent = simMode ? "AI: SIM" : `AI: ${vision.cocoStatus}`;
 
   $("sCoords").textContent = pose.initialized ? `${pose.lat.toFixed(5)}, ${pose.lon.toFixed(5)}` : "--";
-  $("sAcc").textContent = pose.initialized ? `±${pose.accuracyM.toFixed(1)} m` : "--";
+  $("sAcc").textContent = pose.initialized
+    ? (simMode ? `±${pose.accuracyM.toFixed(1)} m` : `±${pose.accuracyM.toFixed(1)}m / xom ±${rawAcc.toFixed(1)}m`)
+    : "--";
   $("sHdg").textContent = `${pose.headingDeg.toFixed(0)}°`;
   $("sWp").textContent = `${out.wpCount ? out.wpIndex + 1 : 0}/${out.wpCount} • ${out.distToWp.toFixed(1)}m`;
   $("sCmd").textContent = `${out.vx.toFixed(2)}, ${out.vy.toFixed(2)}, ${out.wz.toFixed(2)}`;
@@ -643,6 +672,8 @@ function tick() {
         lat: pose.initialized ? pose.lat : null,
         lon: pose.initialized ? pose.lon : null,
         accuracy_m: pose.initialized ? pose.accuracyM : null,
+        raw_accuracy_m: pose.initialized ? (pose.rawAccuracyM ?? pose.accuracyM) : null,
+        gps_rejected: pose.rejectedCount ?? 0,
         heading_deg: pose.headingDeg,
         vx: out.vx,
         vy: out.vy,

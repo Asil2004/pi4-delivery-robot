@@ -237,10 +237,18 @@ export class MissionController {
       let captureEvent = null;
       if (!this.litterCaptured && this.stateTimerS >= this.cfg.litterCaptureAtS) {
         this.litterCaptured = true;
-        const n = Math.max(1, this.litterGpsSamples.length);
-        const avgLat = this.litterGpsSamples.reduce((s, p) => s + p.lat, 0) / n;
-        const avgLon = this.litterGpsSamples.reduce((s, p) => s + p.lon, 0) / n;
-        const avgAcc = this.litterGpsSamples.reduce((s, p) => s + p.acc, 0) / n;
+        // Inverse-variance weighting: tight ±2 m fixes dominate noisy ±10 m fixes
+        let wSum = 0.0, latSum = 0.0, lonSum = 0.0;
+        for (const p of this.litterGpsSamples) {
+          const effAcc = Math.max(0.5, Number.isFinite(p.acc) && p.acc > 0 ? p.acc : 12.0);
+          const w = 1.0 / (effAcc * effAcc);
+          wSum += w;
+          latSum += w * p.lat;
+          lonSum += w * p.lon;
+        }
+        const avgLat = wSum > 0 ? latSum / wSum : pose.lat;
+        const avgLon = wSum > 0 ? lonSum / wSum : pose.lon;
+        const avgAcc = wSum > 0 ? Math.max(0.5, 1.0 / Math.sqrt(wSum)) : pose.accuracyM;
         captureEvent = {
           lat: avgLat,
           lon: avgLon,
