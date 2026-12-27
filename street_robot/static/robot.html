@@ -146,7 +146,13 @@
 </div>
 
 <script type="module">
-import { HeadingFusion, GpsSmoother, offsetLatLon } from "/static/js/nav_engine.js";
+import {
+  HeadingFusion,
+  GpsSmoother,
+  offsetLatLon,
+  computeTiltCompensatedHeading,
+  computeWorldYawRateCwDps,
+} from "/static/js/nav_engine.js";
 import { MissionController, STATE } from "/static/js/mission_fsm.js";
 import { VisionEngine } from "/static/js/vision_engine.js";
 import { BleBridge } from "/static/js/ble_bridge.js";
@@ -190,6 +196,9 @@ let lastTelemetryMs = 0;
 let lastFrameMs = 0;
 let lastSpeedCmd = 0;
 let lastWzCmd = 0;
+let lastBetaDeg = 0;
+let lastGammaDeg = 0;
+let hasAbsoluteOrient = false;
 let gpsWatchId = null;
 let lastGpsWallMs = 0;
 let gpsWatchdogTimer = null;
@@ -430,32 +439,40 @@ async function startSensorsAndCamera() {
       }
     }, 3000);
 
-    // Compass (true north absolute)
-    const onOrient = (ev) => {
+    // 3D tilt-compensated compass (prefer absolute true-north; never let relative overwrite it!)
+    const onOrient = (ev, isAbsolute) => {
       if (simMode) return;
+      if (typeof ev.beta === "number") lastBetaDeg = ev.beta;
+      if (typeof ev.gamma === "number") lastGammaDeg = ev.gamma;
+      if (isAbsolute) hasAbsoluteOrient = true;
+      else if (hasAbsoluteOrient && typeof ev.webkitCompassHeading !== "number") return;
+
       let compassDeg = null;
       if (typeof ev.webkitCompassHeading === "number") {
         compassDeg = ev.webkitCompassHeading;
       } else if (typeof ev.alpha === "number") {
-        compassDeg = (360 - ev.alpha) % 360;
+        const scrAng = (window.screen && window.screen.orientation && typeof window.screen.orientation.angle === "number")
+          ? window.screen.orientation.angle
+          : (typeof window.orientation === "number" ? window.orientation : 0);
+        compassDeg = computeTiltCompensatedHeading(ev.alpha, ev.beta, ev.gamma, scrAng);
       }
       if (compassDeg !== null) fusion.updateCompass(compassDeg);
     };
-    window.addEventListener("deviceorientationabsolute", onOrient, true);
-    window.addEventListener("deviceorientation", onOrient, true);
+    window.addEventListener("deviceorientationabsolute", (ev) => onOrient(ev, true), true);
+    window.addEventListener("deviceorientation", (ev) => onOrient(ev, Boolean(ev.absolute)), true);
 
-    // Gyroscope
+    // 3D Gyroscope projected onto Earth vertical (works flat AND upright on robot mount!)
     window.addEventListener("devicemotion", (ev) => {
       if (simMode) return;
       const now = performance.now();
       const dt = lastGyroMs ? (now - lastGyroMs) / 1000 : 0;
       lastGyroMs = now;
       const rr = ev.rotationRate;
-      if (rr && typeof rr.alpha === "number") {
-        // Phone flat: CCW yaw rate is +alpha, clockwise compass rate is -alpha
+      if (rr && (typeof rr.alpha === "number" || typeof rr.beta === "number" || typeof rr.gamma === "number")) {
+        const yawCwDps = computeWorldYawRateCwDps(rr.alpha, rr.beta, rr.gamma, lastBetaDeg, lastGammaDeg);
         const isStill = Math.abs(lastSpeedCmd) < 0.01 && Math.abs(lastWzCmd) < 0.05;
-        fusion.calibrateStationaryGyro(-rr.alpha, isStill);
-        fusion.predictGyro(-rr.alpha, dt);
+        fusion.calibrateStationaryGyro(yawCwDps, isStill);
+        fusion.predictGyro(yawCwDps, dt);
       }
     }, true);
 

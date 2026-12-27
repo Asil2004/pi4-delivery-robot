@@ -6,6 +6,8 @@ import {
   GpsSmoother,
   HeadingFusion,
   computeRouteControl,
+  computeTiltCompensatedHeading,
+  computeWorldYawRateCwDps,
   haversineMeters,
   initialBearingDeg,
   offsetLatLon,
@@ -185,6 +187,21 @@ run("inverse-variance litter GPS favors tight ±2m fix over noisy ±10m fix", ()
   assert.ok(captured !== null);
   const errFromTight = haversineMeters(a.lat, a.lon, captured.lat, captured.lon);
   assert.ok(errFromTight < 1.5, `expected weighted pin near tight fix (<1.5 m), got ${errFromTight.toFixed(2)} m`);
+});
+
+run("3D tilt-compensated compass and gyro work both flat and upright", () => {
+  // Flat phone (beta=0): top edge points North (alpha=0) and East (alpha=270)
+  assert.ok(Math.abs(wrapDeg180(computeTiltCompensatedHeading(0, 0, 0) - 0)) < 0.5);
+  assert.ok(Math.abs(wrapDeg180(computeTiltCompensatedHeading(270, 0, 0) - 90)) < 0.5);
+
+  // Robot mount 20 deg forward-down tilt (beta=70) & upright (beta=90): rear camera points N / E / S
+  assert.ok(Math.abs(wrapDeg180(computeTiltCompensatedHeading(0, 70, 0) - 0)) < 0.5);
+  assert.ok(Math.abs(wrapDeg180(computeTiltCompensatedHeading(270, 70, 0) - 90)) < 0.5);
+  assert.ok(Math.abs(wrapDeg180(computeTiltCompensatedHeading(180, 90, 0) - 180)) < 0.5);
+
+  // Gyro projection: flat uses rrAlpha, upright uses rrGamma (CCW positive -> CW heading negative)
+  assert.ok(Math.abs(computeWorldYawRateCwDps(12, 0, 0, 0, 0) - (-12)) < 0.1);
+  assert.ok(Math.abs(computeWorldYawRateCwDps(0, 0, 15, 90, 0) - (-15)) < 0.1);
 });
 
 console.log("ALL JS NAV/FSM TESTS PASSED");

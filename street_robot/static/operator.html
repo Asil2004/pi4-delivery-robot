@@ -448,6 +448,31 @@ $("btnExportGeo").onclick = () => {
 };
 
 // Telemetry update
+function headingSectorUz(deg) {
+  const dirs = ["Shimol", "Shimoli-sharq", "Sharq", "Janubi-sharq", "Janub", "Janubi-g'arb", "G'arb", "Shimoli-g'arb"];
+  const idx = Math.round((((Number(deg) || 0) % 360) + 360) % 360 / 45) % 8;
+  return dirs[idx];
+}
+
+function makeRobotIcon(hdgDeg) {
+  const hdg = Number(hdgDeg || 0);
+  // High-contrast 96x96 SVG: 60° cyan camera FOV cone + bold robot car arrow with headlights
+  const svg = `
+    <svg width="96" height="96" viewBox="-48 -48 96 96" style="transform:rotate(${hdg}deg);transform-origin:48px 48px;overflow:visible;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.85))">
+      <path d="M0,0 L-26,-45 A52,52 0 0,1 26,-45 Z" fill="rgba(56,189,248,0.34)" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="4,3"/>
+      <polygon points="0,-20 11,8 0,3 -11,8" fill="#22c55e" stroke="#ffffff" stroke-width="2.4" stroke-linejoin="round"/>
+      <circle cx="-4.5" cy="-9" r="2.1" fill="#fde047"/>
+      <circle cx="4.5" cy="-9" r="2.1" fill="#fde047"/>
+      <circle cx="0" cy="0" r="2.8" fill="#ffffff"/>
+    </svg>`;
+  return L.divIcon({
+    className: "",
+    html: svg,
+    iconSize: [96, 96],
+    iconAnchor: [48, 48],
+  });
+}
+
 function updateTelemetry(t) {
   if (!t) return;
   $("bState").textContent = t.state || "IDLE";
@@ -462,15 +487,10 @@ function updateTelemetry(t) {
     $("stCoord").textContent = `${Number(t.lat).toFixed(5)}, ${Number(t.lon).toFixed(5)}`;
 
     const hdg = Number(t.heading_deg || 0);
-    const arrowIcon = L.divIcon({
-      className: "",
-      html: `<div style="transform:rotate(${hdg}deg);font-size:22px;color:#3fb950;text-shadow:0 0 4px #000">▲</div>`,
-      iconSize: [22, 22],
-      iconAnchor: [11, 11],
-    });
+    const arrowIcon = makeRobotIcon(hdg);
     if (!robotMarker) {
-      robotMarker = L.marker([t.lat, t.lon], { icon: arrowIcon }).addTo(map);
-      robotAccCircle = L.circle([t.lat, t.lon], { radius: Number(t.accuracy_m || 2), color: "#3fb950", weight: 1, fillOpacity: 0.12 }).addTo(map);
+      robotMarker = L.marker([t.lat, t.lon], { icon: arrowIcon, zIndexOffset: 500 }).addTo(map);
+      robotAccCircle = L.circle([t.lat, t.lon], { radius: Number(t.accuracy_m || 2), color: "#38bdf8", weight: 1.5, fillOpacity: 0.10 }).addTo(map);
       map.setView([t.lat, t.lon], 19);
     } else {
       robotMarker.setLatLng([t.lat, t.lon]).setIcon(arrowIcon);
@@ -482,7 +502,7 @@ function updateTelemetry(t) {
 
   $("stReason").textContent = t.reason || "--";
   $("stWp").textContent = `${t.wp_count ? (t.wp_idx || 0) + 1 : 0}/${t.wp_count || 0} • ${Number(t.dist_m || 0).toFixed(1)}m`;
-  $("stHdg").textContent = `${Number(t.heading_deg || 0).toFixed(0)}° • ${Number(t.vx || 0).toFixed(2)} m/s`;
+  $("stHdg").textContent = `${Number(t.heading_deg || 0).toFixed(0)}° (${headingSectorUz(t.heading_deg)}) • ${Number(t.vx || 0).toFixed(2)} m/s`;
 
   if (Array.isArray(t.sectors) && t.sectors.length === 5) {
     t.sectors.forEach((pct, i) => {

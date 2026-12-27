@@ -19,6 +19,58 @@ export function wrapDeg180(deg) {
   return r - 180.0;
 }
 
+/**
+ * 3D tilt-compensated compass heading [0, 360) from W3C DeviceOrientation Euler angles.
+ * Projects the rear camera forward vector (-Z_dev) onto the horizontal plane when tilted/upright
+ * (e.g. beta ~70° on the robot mount), and falls back to top-of-phone (+Y_dev) when lying flat.
+ */
+export function computeTiltCompensatedHeading(alphaDeg, betaDeg, gammaDeg, screenAngleDeg = 0) {
+  if (!Number.isFinite(alphaDeg)) return null;
+  const a = alphaDeg * DEG2RAD;
+  const b = (Number.isFinite(betaDeg) ? betaDeg : 0.0) * DEG2RAD;
+  const g = (Number.isFinite(gammaDeg) ? gammaDeg : 0.0) * DEG2RAD;
+
+  const ca = Math.cos(a), sa = Math.sin(a);
+  const cb = Math.cos(b), sb = Math.sin(b);
+  const cg = Math.cos(g), sg = Math.sin(g);
+
+  // Rear camera look direction (-Z_dev) projected onto ENU (East, North)
+  const camE = -(ca * sg + sa * sb * cg);
+  const camN = -(sa * sg - ca * sb * cg);
+  let heading;
+  if (Math.hypot(camE, camN) >= 0.25) {
+    heading = Math.atan2(camE, camN) * RAD2DEG;
+  } else {
+    // Lying flat: use top edge of phone (+Y_dev) projected onto ENU
+    const topE = -sa * cb;
+    const topN = ca * cb;
+    heading = Math.atan2(topE, topN) * RAD2DEG;
+  }
+  return wrapDeg360(heading + (Number.isFinite(screenAngleDeg) ? screenAngleDeg : 0.0));
+}
+
+/**
+ * Projects DeviceMotionEvent.rotationRate (deg/s) onto Earth vertical (+Up),
+ * returning clockwise compass yaw rate (deg/s) for ANY phone tilt (flat OR upright).
+ */
+export function computeWorldYawRateCwDps(rrAlpha, rrBeta, rrGamma, betaDeg = 0, gammaDeg = 0) {
+  const b = (Number.isFinite(betaDeg) ? betaDeg : 0.0) * DEG2RAD;
+  const g = (Number.isFinite(gammaDeg) ? gammaDeg : 0.0) * DEG2RAD;
+  const cb = Math.cos(b), sb = Math.sin(b);
+  const cg = Math.cos(g), sg = Math.sin(g);
+
+  // Earth Up vector expressed in device frame (Row 3 of R = Rz*Rx*Ry)
+  const ux = -cb * sg;
+  const uy = sb;
+  const uz = cb * cg;
+
+  const rA = Number.isFinite(rrAlpha) ? rrAlpha : 0.0; // around Z
+  const rB = Number.isFinite(rrBeta) ? rrBeta : 0.0;   // around X
+  const rG = Number.isFinite(rrGamma) ? rrGamma : 0.0; // around Y
+  const yawCcw = ux * rB + uy * rG + uz * rA;
+  return -yawCcw;
+}
+
 export function clamp(val, lo, hi) {
   return Math.max(lo, Math.min(hi, val));
 }
