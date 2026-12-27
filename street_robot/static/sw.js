@@ -1,7 +1,9 @@
-const CACHE_NAME = "street-robot-v1";
+const CACHE_NAME = "street-robot-v2";
 const APP_SHELL = [
   "/robot",
   "/manifest.json",
+  "/static/icons/icon-192.png",
+  "/static/icons/icon-512.png",
   "/static/js/nav_engine.js",
   "/static/js/mission_fsm.js",
   "/static/js/vision_engine.js",

@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <meta name="theme-color" content="#0d1117">
 <link rel="manifest" href="/manifest.json">
+<link rel="icon" type="image/png" href="/static/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/static/icons/icon-192.png">
 <title>Street Robot — Smartfon Miya</title>
 <style>
   :root {
@@ -77,6 +79,7 @@
       <button id="btnBle" class="primary">ESP32 (BLE) ga ulanish</button>
       <button id="btnSensors" class="success">Sensor + Kamera Yoqish</button>
     </div>
+    <button id="btnInstallPwa" class="primary" style="display:none;width:100%;margin-top:6px">📲 Ilovani O'rnatish (PWA)</button>
     <div class="btn-row-3" style="margin-top:6px">
       <button id="btnSimToggle">Stol Simulyatsiyasi</button>
       <button id="btnCalib">Yo'lni Kalibrovka</button>
@@ -211,10 +214,29 @@ function tokenQuery() {
   return p.toString();
 }
 
-// Register PWA Service Worker
+// Register PWA Service Worker & 1-tap install prompt
+let deferredInstallPrompt = null;
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
+window.addEventListener("beforeinstallprompt", (ev) => {
+  ev.preventDefault();
+  deferredInstallPrompt = ev;
+  $("btnInstallPwa").style.display = "block";
+});
+window.addEventListener("appinstalled", () => {
+  deferredInstallPrompt = null;
+  $("btnInstallPwa").style.display = "none";
+  log("PWA ilovasi telefonga o'rnatildi ✓");
+});
+$("btnInstallPwa").onclick = async () => {
+  if (!deferredInstallPrompt) return;
+  deferredInstallPrompt.prompt();
+  const choice = await deferredInstallPrompt.userChoice;
+  log(choice.outcome === "accepted" ? "Ilova o'rnatilmoqda..." : "O'rnatish bekor qilindi");
+  deferredInstallPrompt = null;
+  $("btnInstallPwa").style.display = "none";
+};
 
 // BLE bridge
 const ble = new BleBridge({
