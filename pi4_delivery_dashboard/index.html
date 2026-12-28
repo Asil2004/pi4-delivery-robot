@@ -952,6 +952,11 @@
           <label class="fld">To'xtash (m)<input id="cfgStopDist" type="number" min="0.10" step="0.05" value="0.15"></label>
           <label class="fld">Sekin (m)<input id="cfgSlowDist" type="number" min="0.20" step="0.05" value="0.45"></label>
         </div>
+        <div id="gpioMotorBox" class="row" style="display:none;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px">
+          <label style="display:flex;align-items:center;gap:5px;cursor:pointer"><input id="chkInvL" type="checkbox"> Chap teskari</label>
+          <label style="display:flex;align-items:center;gap:5px;cursor:pointer"><input id="chkInvR" type="checkbox"> O'ng teskari</label>
+          <label style="display:flex;align-items:center;gap:5px;cursor:pointer"><input id="chkSwapLR" type="checkbox"> Chap↔O'ng almashtir</label>
+        </div>
         <div class="row">
           <button class="btn sm active" onclick="saveConfig()">Saqlash</button>
           <button class="btn sm" onclick="espCmd('PING')">ESP PING</button>
@@ -1406,12 +1411,19 @@ async function saveGuard() {
   await postJson("/api/config", { guard_enabled: document.getElementById("chkGuard").checked });
 }
 async function saveConfig() {
-  await postJson("/api/config", {
+  const payload = {
     serial_port: document.getElementById("cfgSerial").value.trim(),
     guard_enabled: document.getElementById("chkGuard").checked,
     stop_dist: Number(document.getElementById("cfgStopDist").value || 0.75),
     slow_dist: Number(document.getElementById("cfgSlowDist").value || 1.40),
-  });
+  };
+  const gBox = document.getElementById("gpioMotorBox");
+  if (gBox && gBox.style.display !== "none") {
+    payload.invert_left = document.getElementById("chkInvL").checked;
+    payload.invert_right = document.getElementById("chkInvR").checked;
+    payload.swap_lr = document.getElementById("chkSwapLR").checked;
+  }
+  await postJson("/api/config", payload);
   appendLog("Sozlamalar saqlandi");
 }
 
@@ -2008,6 +2020,11 @@ async function pollState() {
       document.getElementById("cfgStopDist").value = c.stop_dist;
       document.getElementById("cfgSlowDist").value = c.slow_dist;
       document.getElementById("chkGuard").checked = !!c.guard_enabled;
+      if (e.driver === "gpio") {
+        document.getElementById("chkInvL").checked = !!e.invert_left;
+        document.getElementById("chkInvR").checked = !!e.invert_right;
+        document.getElementById("chkSwapLR").checked = !!e.swap_lr;
+      }
     }
     if (!missionInit && mission) {
       missionInit = true;
@@ -2131,8 +2148,15 @@ async function pollState() {
     tl.innerHTML = chips.length ? chips.join("") : `<span style="color:var(--muted);font-size:11px">QR / AprilTag: yo'q</span>`;
 
     document.getElementById("dotEsp").className = "dot " + (e.connected ? "ok" : "bad");
-    document.getElementById("lblEsp").textContent = e.connected ? "ESP32: OK" : "ESP32: Yo'q";
-    document.getElementById("espPortBadge").textContent = e.port ? `${e.port} (${e.connected ? "ok" : e.error || "kutilmoqda"})` : "USB yo'q";
+    const isGpio = e.driver === "gpio";
+    document.getElementById("lblEsp").textContent = isGpio
+      ? (e.connected ? "GPIO BTS: OK" : "GPIO BTS: Xato")
+      : (e.connected ? "ESP32: OK" : "ESP32: Yo'q");
+    document.getElementById("espPortBadge").textContent = isGpio
+      ? (e.port || "GPIO 17,27 / 22,23")
+      : (e.port ? `${e.port} (${e.connected ? "ok" : e.error || "kutilmoqda"})` : "USB yo'q");
+    const gBox = document.getElementById("gpioMotorBox");
+    if (gBox) gBox.style.display = isGpio ? "flex" : "none";
     document.getElementById("vMotors").textContent = `L=${e.left || 0} R=${e.right || 0}`;
 
     document.getElementById("dotGuard").className = "dot " + (g.enabled ? (g.scale === 0 ? "bad" : (g.scale < 1 ? "warn" : "ok")) : "");

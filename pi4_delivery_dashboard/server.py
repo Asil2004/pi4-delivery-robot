@@ -40,10 +40,18 @@ FLOOR_VISION_CFG_PATH = os.path.join(HERE, "floor_vision.json")
 LIDAR_CFG_PATH = os.path.join(HERE, "lidar_cfg.json")
 SLAM_MAP_PATH = os.path.join(HERE, "room_map.npz")
 SLAM_WP_PATH = os.path.join(HERE, "map_waypoints.json")
+MOTOR_CFG_PATH = os.path.join(HERE, "motor_cfg.json")
 sys.path.insert(0, HERE)
 
 from calib import Calibrator   # noqa: E402
 from speech import Speaker     # noqa: E402
+
+GPIO_IMPORT_ERROR = None
+try:
+    from gpio_motors import GpioMotorBridge
+except ImportError as _e:      # noqa
+    GpioMotorBridge = None
+    GPIO_IMPORT_ERROR = "gpio_motors yuklanmadi: %s" % _e
 
 QR_IMPORT_ERROR = None
 try:
@@ -1657,6 +1665,15 @@ def make_handler(poller, esp, cam4k=None, calib=None, speaker=None, marker_det=N
             if u.path == "/api/config":
                 if "serial_port" in data:
                     esp.set_port(str(data["serial_port"]))
+                if hasattr(esp, "configure"):
+                    motor_cfg = {}
+                    if isinstance(data.get("motor"), dict):
+                        motor_cfg.update(data["motor"])
+                    for k in ("invert_left", "invert_right", "swap_lr", "pwm_hz"):
+                        if k in data:
+                            motor_cfg[k] = data[k]
+                    if motor_cfg:
+                        esp.configure(motor_cfg)
                 poller.configure(data)
                 snap = poller.snapshot()
                 snap["ok"] = True
@@ -1692,9 +1709,49 @@ def parse_args():
     p.add_argument("--lidar-port", default=os.environ.get("LIDAR_PORT", "auto"))
     p.add_argument("--enable-apriltag", action="store_true",
                    default=os.environ.get("ENABLE_APRILTAG", "") in ("1", "true", "yes"))
+    p.add_argument("--motor-driver", choices=("auto", "gpio", "esp32"),
+                   default=os.environ.get("MOTOR_DRIVER", "auto"))
     p.add_argument("--serial-port", default=os.environ.get("ESP_SERIAL_PORT", "" if is_win else "/dev/ttyUSB0"))
     p.add_argument("--baud", type=int, default=115200)
     return p.parse_args()
+
+
+def _create_motor_bridge(args):
+    cfg = {}
+    if os.path.exists(MOTOR_CFG_PATH):
+        try:
+            with open(MOTOR_CFG_PATH, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                cfg = loaded
+        except Exception:
+            cfg = {}
+
+    lgpio_ok = False
+    if GpioMotorBridge is not None:
+        try:
+            import lgpio as _lgpio  # noqa: F401
+            lgpio_ok = True
+        except ImportError:
+            lgpio_ok = False
+
+    has_serial_dev = bool(
+        (args.serial_port and os.path.exists(args.serial_port))
+        or glob.glob("/dev/ttyUSB*")
+        or glob.glob("/dev/ttyACM*")
+    )
+
+    use_gpio = (
+        args.motor_driver == "gpio"
+        or (
+            args.motor_driver == "auto"
+            and GpioMotorBridge is not None
+            and (cfg.get("driver") == "gpio" or (not has_serial_dev and lgpio_ok))
+        )
+    )
+    if use_gpio and GpioMotorBridge is not None:
+        return GpioMotorBridge(cfg_path=MOTOR_CFG_PATH)
+    return EspBridge(args.serial_port, args.baud)
 
 
 def main():
@@ -1704,7 +1761,7 @@ def main():
     except Exception:
         pass
     args = parse_args()
-    esp = EspBridge(args.serial_port, args.baud)
+    esp = _create_motor_bridge(args)
     speaker = Speaker()
     sys_mon = SystemMonitor()
     use_lidar = args.sensor_mode in ("hybrid", "lidar")
@@ -1786,6 +1843,10 @@ def main():
     if hasattr(signal, "SIGUSR1"):
         signal.signal(signal.SIGUSR1, _reload)
 
+    if getattr(esp, "port", "").startswith("GPIO"):
+        motor_desc = f"MOTOR=gpio({esp.l_rpwm},{esp.l_lpwm}/{esp.r_rpwm},{esp.r_lpwm})"
+    else:
+        motor_desc = f"ESP={args.serial_port or 'ochiq'}"
     print(
         f"Dashboard tayyor: http://localhost:{args.port} "
         f"(MODE={args.sensor_mode}, "
@@ -1797,7 +1858,7 @@ def main():
         f"RGB5={'on' if floor_vis is not None else 'off'}, "
         f"AprilTag={'on' if marker_det is not None else 'off'}, "
         f"WebRTC={'off' if args.no_webrtc else args.webrtc_port}, "
-        f"ESP={args.serial_port or 'ochiq'})",
+        f"{motor_desc})",
         flush=True,
     )
     try:

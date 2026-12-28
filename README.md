@@ -10,7 +10,7 @@
 [![SLAM](https://img.shields.io/badge/SLAM-2D%20%2B%203D%20Isometric-10B981)](#asosiy-imkoniyatlar-va-amaliy-foyda)
 [![Reloc](https://img.shields.io/badge/Localization-360%C2%B0%20~209ms-6366F1)](#asosiy-imkoniyatlar-va-amaliy-foyda)
 [![Video](https://img.shields.io/badge/WebRTC-4K%20%2F%20QR-8B5CF6)](#asosiy-imkoniyatlar-va-amaliy-foyda)
-[![Tests](https://img.shields.io/badge/Tests-19%2F19%20Passing-22C55E)](pi4_delivery_dashboard/test_delivery_logic.py)
+[![Tests](https://img.shields.io/badge/Tests-20%2F20%20Passing-22C55E)](pi4_delivery_dashboard/test_delivery_logic.py)
 
 </div>
 
@@ -31,6 +31,7 @@
 | 7 | **Keshsiz LD19 360° Radar & `15 sm` Bamper To‘xtashi** | Har aylanishda bufer tozalanadi (EMA kesh yo‘q); `FRONT_BUMPER_OFFSET = 0.25 m`, `stop_dist = 0.15 m`, `slow_dist = 0.45 m`, 3-kadrli median | Eskirgan "arvoh to‘siq"lar qolmaydi; to‘siq olingach **1 aylanishdayoq yo‘l ochiladi** va robot bamperi bilan **urilib ketmasdan `15 sm` da to‘xtaydi** |
 | 8 | **Poldagi Dog‘larga Chidamli 5-Zona Ko‘rish** | `FloorVision` 3-qatlamli filtr: HP60C 3D `FLOOR` ustunligi + `3×3` Gaussian blur + `8 px` ketma-ketlik + 1-nurlik V-spike filtri | Poldagi soyalar, yoriqlar va dog‘larni **to‘siq deb adashmaydi**, robot keraksiz to‘xtashlarsiz tez va ishonchli yuradi |
 | 9 | **QR Bekat Yetkazish & Pi 4 Optimizatsiya** | SVG/PNG/A4 QR generator, `stop_on_qr`, `FloorVision`/QR uxlash rejimi, `cv2.setNumThreads(2)`, `ffmpeg 640px / 12 FPS`; `5V PAST` vs `ISSIQ!` | Protsessor yuki **`88% → 46.8%` ga tushgan**, HP60C **`~3 → 7.9 FPS` ga oshgan**; tizim qizimasdan barqaror ishlaydi va devordagi QR bekatni ko‘rib aniq to‘xtaydi |
+| 10 | **To‘g‘ridan-to‘g‘ri Pi 4 GPIO (`lgpio`) BTS7960 Boshqaruvi** | `gpio_motors.py` (`GPIO 17,27/22,23`, `RPWM`/`LPWM`), `auto` / `gpio` / `esp32` rejim, shoot-through blok, `0.75 s` watchdog, `atexit`/`stop()` tozalash va UI `Chap/O'ng teskari`, `Chap↔O'ng` | **ESP32 siz** ham to‘g‘ridan-to‘g‘ri Pi 4 dan motor boshqarish mumkin; buyruq yo‘q paytda barcha pinlar qattiq **`Output LOW (0V)`** da turadi va noto‘g‘ri ulangan motor simini qayta ulamasdan 1 bosishda to‘g‘rilaysiz |
 
 ---
 
@@ -41,6 +42,7 @@
 | Sana | Yangilik / O‘zgarish | Amaliy Foyda va Natija |
 | :--- | :--- | :--- |
 | **2026-12-27** | **Smartfon + GPS + Chiqindi Aniqlash + Telegram Bot (`street_robot/`)** | Mavjud `210×165 mm` 4WD Mecanum korpus uchun Android Chrome PWA (`/robot`), Operator Leaflet xaritasi (`/operator`), Python Relay + SQLite + Telegram `sendPhoto`/`sendLocation` server, Dual-Bridge ESP32-S3 firmvare (BLE asosiy + Wi-Fi HTTPS zaxira), oflayn `IndexedDB` navbat, stol simulyatori va `3 mm` fanera smartfon tutqich DXF qo‘shildi |
+| **2026-12-28** | **To‘g‘ridan-to‘g‘ri Pi 4 GPIO (`lgpio`) BTS7960 drayveri (`gpio_motors.py`)** | ESP32 siz `RPWM`/`LPWM` (`GPIO 17, 27, 22, 23`, boot-safe `LOW`) orqali ishlash, shoot-through himoyasi, `0.75 s` watchdog va UI yo‘nalish almashtirgichi qo‘shildi; Pi 4 da `20/20` test o‘tdi va barcha 4 pin `op -- pd \| lo` (`0V`) da tasdiqlandi |
 | **2026-12-25** | **README vitrina va Changelog bo‘limi** | Barcha imkoniyatlar, o‘lchangan ko‘rsatkichlar va ularning real foydasi bitta sahifada jamlandi; har bir keyingi yangilanish shu yerga qo‘shiladi |
 | **2026-12-25** | **GitHub repository yaratildi (`pi4-delivery-robot`)** | `pi4_delivery_dashboard/`, firmware, CAD va ROS 2 Docker muhiti xavfsiz `.gitignore` (maxfiy `wifi_secrets.h` siz) bilan versiya nazoratiga olindi |
 | **2026-12-25** | **Interaktiv xarita tozalagich (`Avto-Tozalash`, `O'chirgich`, `Ortga`)** | Xaritani qayta skanerlamasdan keraksiz shovqin nuqtalarini o‘chirish va 10 qadamgacha bekor qilish imkoniyati qo‘shildi |
@@ -65,7 +67,7 @@
 
 ## Tekshiruv va Test
 
-Barcha asosiy navigatsiya, SLAM, lokalizatsiya, xarita tozalash va ko‘rish mantiqlari motorlarsiz oflayn testlar bilan tekshiriladi (**`19/19 ALL_TESTS_PASSED`**):
+Barcha asosiy navigatsiya, SLAM, lokalizatsiya, xarita tozalash, GPIO motor himoyasi va ko‘rish mantiqlari motorlarsiz oflayn testlar bilan tekshiriladi (**`20/20 ALL_TESTS_PASSED`**):
 
 ```bash
 cd pi4_delivery_dashboard

@@ -836,6 +836,120 @@ def test_slam_map_erase_clean_and_undo():
     print(f"PASS: SLAM map clean_noise, erase_at & multi-step undo")
 
 
+def test_gpio_motor_bridge():
+    import time
+    from gpio_motors import GpioMotorBridge
+
+    class FakeLgpio:
+        def __init__(self):
+            self.opened = False
+            self.closed = False
+            self.levels = {}
+            self.pwm = {}
+            self.freed = []
+            self.events = []
+
+        def gpiochip_open(self, chip):
+            self.opened = True
+            return 99
+
+        def gpio_claim_output(self, h, pin, level=0):
+            assert h == 99
+            self.levels[pin] = level
+            self.pwm[pin] = 0.0
+            self.events.append(("claim", pin, level))
+
+        def gpio_write(self, h, pin, level):
+            assert h == 99
+            self.levels[pin] = level
+            self.events.append(("write", pin, level))
+
+        def tx_pwm(self, h, pin, freq, duty):
+            assert h == 99
+            self.pwm[pin] = float(duty) if freq > 0 else 0.0
+            self.events.append(("pwm", pin, freq, round(float(duty), 2)))
+
+        def gpio_free(self, h, pin):
+            assert h == 99
+            self.freed.append(pin)
+
+        def gpiochip_close(self, h):
+            assert h == 99
+            self.closed = True
+
+    def assert_no_shoot_through(fg):
+        assert not (fg.pwm.get(17, 0.0) > 0 and fg.pwm.get(27, 0.0) > 0), f"Left shoot-through: {fg.pwm}"
+        assert not (fg.pwm.get(22, 0.0) > 0 and fg.pwm.get(23, 0.0) > 0), f"Right shoot-through: {fg.pwm}"
+
+    def assert_all_low(fg):
+        for p in (17, 27, 22, 23):
+            assert fg.pwm.get(p, 0.0) == 0.0 and fg.levels.get(p, 0) == 0, f"Pin {p} not LOW: pwm={fg.pwm.get(p)} lvl={fg.levels.get(p)}"
+
+    fg = FakeLgpio()
+    with tempfile.TemporaryDirectory() as td:
+        cfg_p = os.path.join(td, "motor_cfg.json")
+        gm = GpioMotorBridge(cfg_path=cfg_p, watchdog_s=0.12, gpio_lib=fg)
+        gm.start()
+        try:
+            assert fg.opened and gm.snapshot()["connected"] is True and gm.snapshot()["driver"] == "gpio"
+            assert_all_low(fg)
+
+            ok, msg = gm.send("PING")
+            assert ok and msg == "PONG (GPIO)"
+
+            # Forward
+            gm.send("M,180,180")
+            assert_no_shoot_through(fg)
+            assert abs(fg.pwm[17] - (180 / 255.0 * 100.0)) < 0.05 and fg.pwm[27] == 0.0
+            assert abs(fg.pwm[22] - (180 / 255.0 * 100.0)) < 0.05 and fg.pwm[23] == 0.0
+
+            # Reverse
+            gm.send("M,-150,-150")
+            assert_no_shoot_through(fg)
+            assert fg.pwm[17] == 0.0 and abs(fg.pwm[27] - (150 / 255.0 * 100.0)) < 0.05
+            assert fg.pwm[22] == 0.0 and abs(fg.pwm[23] - (150 / 255.0 * 100.0)) < 0.05
+
+            # Spin left
+            gm.send("M,-140,140")
+            assert_no_shoot_through(fg)
+            assert fg.pwm[27] > 0 and fg.pwm[17] == 0.0 and fg.pwm[22] > 0 and fg.pwm[23] == 0.0
+
+            # Stop
+            gm.send("S")
+            assert_all_low(fg)
+            assert gm.snapshot()["mode"] == "STOP"
+
+            # Invert & swap
+            gm.configure({"invert_left": True, "invert_right": False, "swap_lr": True})
+            assert_all_low(fg)
+            gm.send("M,120,200")
+            assert_no_shoot_through(fg)
+            # swap: hw_l gets 200 then inverted -> -200 (pin 27); hw_r gets 120 -> +120 (pin 22)
+            assert abs(fg.pwm[27] - (200 / 255.0 * 100.0)) < 0.05 and fg.pwm[17] == 0.0
+            assert abs(fg.pwm[22] - (120 / 255.0 * 100.0)) < 0.05 and fg.pwm[23] == 0.0
+
+            # SLOW scaling
+            gm.send("SLOW,0.5")
+            assert abs(fg.pwm[27] - (100 / 255.0 * 100.0)) < 0.05
+            assert abs(fg.pwm[22] - (60 / 255.0 * 100.0)) < 0.05
+            gm.send("SLOW,0.0")
+            assert_all_low(fg)
+
+            # Reset scale and test watchdog timeout
+            gm.send("SLOW,1.0")
+            gm.configure({"invert_left": False, "invert_right": False, "swap_lr": False})
+            gm.send("M,160,160")
+            assert fg.pwm[17] > 0 and fg.pwm[22] > 0
+            time.sleep(0.28)
+            assert_all_low(fg)
+            assert gm.snapshot()["mode"] == "STOP" and gm.snapshot()["left"] == 0 and gm.snapshot()["right"] == 0
+        finally:
+            gm.stop()
+        assert_all_low(fg)
+        assert sorted(fg.freed) == [17, 22, 23, 27] and fg.closed
+    print("PASS: GpioMotorBridge (always-LOW, no shoot-through, invert/swap, SLOW, watchdog, cleanup)")
+
+
 def test_system_monitor():
     mon = SystemMonitor(cache_s=0.1, throttle_s=1.0)
     s = mon.snapshot()
@@ -863,5 +977,6 @@ if __name__ == "__main__":
     test_delivery_fsm_and_safety()
     test_stop_on_qr_sight()
     test_lidar_guard_blind_zone()
+    test_gpio_motor_bridge()
     test_system_monitor()
     print("ALL_TESTS_PASSED")

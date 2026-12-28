@@ -11,7 +11,9 @@
 - **2D LiDAR:** **LDRobot LD19 360°** — Pi 4 **Pin 10 (`GPIO 15 / RXD0`)**, `/dev/serial0` @ `230400` baud (~`10 Hz`, CRC-8 tekshiruv). Old bamperdan `0.25 m` orqada (`FRONT_BUMPER_OFFSET = 0.25`).
 - **3D RGB-D kamera:** **Angstrong Nuwa-HP60C** — `/dev/video0`, `640×480`, old temir bamperda (`height=0.096 m`, `pitch=+11.5°`, `roll=-4.4°`).
 - **4K USB kamera:** `/dev/video2`, `1280×720 @ 30 FPS`, WebRTC H.264 (`640px / 12 FPS`, port `8889`) — kuzatuv va devordagi QR kodlarni o‘qish.
-- **Motor kontroller:** **ESP32 + 2× BTS7960 (IBT-2)** — `/dev/ttyUSB0` @ `115200` baud.
+- **Motor kontroller (2 rejim):**
+  - **ESP32 + 2× BTS7960 (IBT-2)** — `/dev/ttyUSB0` @ `115200` baud; yoki
+  - **To‘g‘ridan-to‘g‘ri Pi 4 GPIO (`lgpio`, `RPWM`/`LPWM`)** — `GPIO 17, 27` (chap `Pin 11, 13`) va `GPIO 22, 23` (o‘ng `Pin 15, 16`), `Pin 14 = GND` (bootda default `LOW`, `0.75 s` watchdog, shoot-through himoyasi). `motor_cfg.json` yoki `--motor-driver gpio|esp32|auto` orqali tanlanadi.
 
 > **Quvvat eslatmasi:** 3 ta sensor bir vaqtda Pi 4 ning 5V shinasidan ulanganda `undervoltage` (`throttled=0x50005`) kuzatilishi mumkin. Barqaror ishlash uchun LD19 `5V` simini alohida `5.15–5.20 V` DC-DC buck dan (umumiy `GND` bilan) ulash tavsiya etiladi.
 
@@ -21,7 +23,8 @@
 
 | Fayl | Vazifasi |
 | --- | --- |
-| `server.py` | HTTP/MJPEG/API server (`:8090`), `SafetyLoop`, `LidarGuard` (`stop_dist=0.15 m`), `SystemMonitor`, `EspBridge` |
+| `server.py` | HTTP/MJPEG/API server (`:8090`), `SafetyLoop`, `LidarGuard` (`stop_dist=0.15 m`), `SystemMonitor`, `EspBridge` / `GpioMotorBridge` tanlovi (`--motor-driver`) |
+| `gpio_motors.py` | To‘g‘ridan-to‘g‘ri Pi 4 GPIO (`lgpio`) orqali 2× BTS7960 drayveri (`GPIO 17,27/22,23`, doimiy `LOW`, shoot-through himoyasi, `0.75 s` watchdog, `invert`/`swap`) |
 | `slam_map.py` | 2D (LD19) + 3D (HP60C) Occupancy Grid SLAM, `map_locked`, **360° Global Lokalizatsiya**, `jpeg_3d()` izometrik xarita, `string-pulling` A\*, Stanley CTE, pulsli burilish, `3–15 s` kutib aylanib o‘tish, `O'chirgich` / `Avto-Tozalash` / `Ortga` |
 | `ld19_lidar.py` | Native LD19 `0x54 0x2C` CRC-8 drayveri, 3-nurlik despike (**keshsiz** har aylanishda tozalanadi), VFH va 360° radar JPEG |
 | `depth_cam.py` | HP60C V4L2/OpenCV chuqurlik + RGB drayveri |
