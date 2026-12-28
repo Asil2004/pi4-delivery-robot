@@ -1233,7 +1233,7 @@ function ensureSlot1(force) {
   const v1 = slot1View();
   const kind = slot1Kind();
   const is4k = kind === "cam4k";
-  const ready = kind === "cam4k" ? lastCam4kReady : (kind === "vision" ? lastVisOk : ((kind === "lidar" || kind === "slam") ? true : lastDepthOk));
+  const ready = kind === "cam4k" ? lastCam4kReady : (kind === "vision" ? (lastDepthOk || lastVisOk) : ((kind === "lidar" || kind === "slam") ? true : lastDepthOk));
 
   box1.classList.toggle("wide", is4k);
   box1.classList.toggle("clickable", isProbeable(v1) || (v1 === "slam" && slamPickMode));
@@ -2067,9 +2067,11 @@ async function pollState() {
     const c4Ready = !!(k.ok || k.standby);
     const dpOk = !!d.ok;
     const visOk = !!(vis && vis.ok);
+    const prevVisReady = !!(lastDepthOk || lastVisOk);
+    const visReady = !!(dpOk || visOk);
     const c4Changed = lastCam4kReady !== c4Ready;
     const dpChanged = lastDepthOk !== dpOk;
-    const visChanged = lastVisOk !== visOk;
+    const visReadyChanged = prevVisReady !== visReady;
     lastCam4kReady = c4Ready;
     lastDepthOk = dpOk;
     lastVisOk = visOk;
@@ -2077,7 +2079,7 @@ async function pollState() {
     const s1Kind = slot1Kind();
     if (s1Kind === "cam4k" && (c4Changed || (webrtcTurnedOn && !whepActive))) ensureSlot1(true);
     if (s1Kind === "depth" && dpChanged) ensureSlot1(true);
-    if (s1Kind === "vision" && visChanged) ensureSlot1(true);
+    if (s1Kind === "vision" && visReadyChanged) ensureSlot1(true);
     if (currentView === "split" && hasHp && dpChanged) ensureSlot2(true);
 
     const modeTxt = (webrtcInfo && webrtcInfo.enabled) ? `WebRTC H.264 (${webrtcInfo.encoder || "auto"})` : `MJPEG (${k.stream_fps || "--"} FPS)`;

@@ -449,6 +449,9 @@ class FloorVision:
     def viewed(self):
         return (time.time() - self._last_view_t) < 3.0
 
+    def touch(self):
+        self._last_view_t = time.time()
+
     def start(self):
         if cv2 is None:
             return
@@ -468,7 +471,7 @@ class FloorVision:
             with self.lock:
                 enabled = self.enabled
             if not enabled or (self.active_fn is not None and not self.active_fn()):
-                time.sleep(0.25)
+                time.sleep(0.10)
                 continue
             try:
                 if self.depth_cam is not None and self.depth_cam.ok:

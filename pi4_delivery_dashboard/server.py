@@ -1058,7 +1058,14 @@ def make_handler(poller, esp, cam4k=None, calib=None, speaker=None, marker_det=N
                 return
 
             if u.path == "/api/vision/frame.jpg":
-                data = floor_vis.jpeg()[0] if floor_vis is not None else None
+                if floor_vis is not None:
+                    floor_vis.touch()
+                    wait_end = time.time() + 0.8
+                    while floor_vis.enabled and floor_vis.seq < 0 and time.time() < wait_end and poller.running:
+                        time.sleep(0.05)
+                    data = floor_vis.jpeg()[0]
+                else:
+                    data = None
                 if data:
                     self._send_bytes(200, data, "image/jpeg")
                 else:
@@ -1274,6 +1281,7 @@ def make_handler(poller, esp, cam4k=None, calib=None, speaker=None, marker_det=N
             if floor_vis is None:
                 self._send_json(503, {"ok": False, "error": VISION_IMPORT_ERROR or "RGB vision moduli yo'q"})
                 return
+            floor_vis.touch()
             self.close_connection = True
             try:
                 self.send_response(200)
@@ -1282,6 +1290,7 @@ def make_handler(poller, esp, cam4k=None, calib=None, speaker=None, marker_det=N
                 self.end_headers()
                 last = -1
                 while poller.running:
+                    floor_vis.touch()
                     if floor_vis.seq == last:
                         time.sleep(0.03)
                         continue

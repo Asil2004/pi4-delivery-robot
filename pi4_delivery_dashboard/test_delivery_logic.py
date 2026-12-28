@@ -247,6 +247,11 @@ def test_floor_vision():
     assert free_l[0] < 45 and free_l[4] >= 80, f"Expected left blocked, right open: {free_l}"
     assert fv.action == "O'NGGA", f"Expected right steering on left obstacle, got {fv.action}"
 
+    fv._last_view_t = 0.0
+    assert fv.viewed is False
+    fv.touch()
+    assert fv.viewed is True
+
     jpg, seq = fv.jpeg()
     assert jpg is not None and seq >= 0 and jpg[:2] == b"\xff\xd8" and jpg[-2:] == b"\xff\xd9"
     print(f"PASS: FloorVision ({fv.vision_ms:.1f} ms/frame, clear={free[2]}%, obs={free_c[2]}%)")
