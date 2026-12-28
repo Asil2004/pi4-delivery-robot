@@ -14,8 +14,6 @@
  *
  * XAVFSIZLIK:
  *   - 500 ms buyruq watchdog -> Uno ga avtomatik STOP\n + Qizil IO48 LED
- *   - BLE ulanganda Uno ga bir marta H,0\n yuboradi (smartfon kompas/giroskop
- *     boshqaruvi Uno ichki MPU6050 yaw-hold bilan urishmasligi uchun)
  *   - Tezlik chegaralari: vx,vy in [-0.40, 0.40], wz in [-1.50, 1.50]
  *
  * KELAJAK MODULLARI (AUX PWM):
@@ -165,10 +163,9 @@ static void processCommand(const char *rawLine, bool fromWifi) {
     }
     return;
   }
-  // Forward allowed Uno tuning commands (H,0 / K,0 / U,0 / P,125 / ZERO / CAL)
-  if (strncmp(line, "H,", 2) == 0 || strncmp(line, "K,", 2) == 0 ||
-      strncmp(line, "U,", 2) == 0 || strncmp(line, "P,", 2) == 0 ||
-      strcmp(line, "ZERO") == 0 || strcmp(line, "CAL") == 0) {
+  // Forward allowed Uno tuning commands (K,0 / U,0 / P,125)
+  if (strncmp(line, "K,", 2) == 0 ||
+      strncmp(line, "U,", 2) == 0 || strncmp(line, "P,", 2) == 0) {
     UnoSerial.print(line);
     UnoSerial.print('\n');
     notifyBle("FWD_OK");
@@ -328,10 +325,8 @@ void loop() {
   if (g_bleNeedInit) {
     g_bleNeedInit = false;
     digitalWrite(STATUS_LED_PIN, HIGH);
-    // Disable Uno internal gyro yaw-hold so smartphone owns closed-loop heading
-    UnoSerial.print("H,0\n");
     notifyBle("READY_BLE_STREET_BRIDGE");
-    Serial.println("BLE: CONNECTED -> Uno H,0 sent");
+    Serial.println("BLE: CONNECTED");
   }
   if (g_bleNeedStop) {
     g_bleNeedStop = false;

@@ -167,12 +167,6 @@ def build_bottom_deck(msp, ox, oy):
     for hx, hy in [(14.0, 2.5), (15.2, 50.8), (66.0, 7.6), (66.0, 35.6)]:
         hole(msp, ox + ux0 + hx, oy + uy0 + hy, M3_D)
 
-    # EXACT CENTER (0, 0): MPU6050 IMU
-    engrave_rect(msp, ox, oy, 21.0, 16.0)
-    label(msp, "IMU", ox, oy + 12.0, height=2.9)
-    hole(msp, ox, oy + 7.62, M3_D)
-    hole(msp, ox, oy - 7.62, M3_D)
-
     # FRONT: 2S 18650 Battery pack (transverse 41 x 76 mm, X in [24, 65])
     bx = 44.5
     engrave_rect(msp, ox + bx, oy, 41.0, 76.0)

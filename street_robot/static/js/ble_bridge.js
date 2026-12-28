@@ -47,8 +47,6 @@ export class BleBridge {
 
     this.connected = true;
     this.onStatusChange(true, this.device.name || "StreetRobot-ESP32");
-    // Disable Uno internal gyro yaw-hold so smartphone GPS+compass+gyro owns heading
-    await this.sendLine("H,0");
     await this.sendLine("PING");
     return true;
   }

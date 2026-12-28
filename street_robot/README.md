@@ -19,7 +19,7 @@ Mavjud **`210 × 165 mm`** 2-qavatli fanera 4WD Mecanum korpus (`ESP32-S3` + `Ar
 [ESP32-S3 Dual-Bridge] ◄──── [Python Relay Server :8095 + Cloudflare HTTPS]
   (Wi-Fi HTTPS zaxira)           - SQLite DB + photos/ + GeoJSON eksport
         │                        - Telegram Bot sendPhoto + sendLocation
-        │ GPIO 41 -> Uno A2 @ 38400 (H,0 + V,vx,vy,wz + STOP)
+        │ GPIO 41 -> Uno A2 @ 38400 (V,vx,vy,wz + STOP)
         ▼
 [Arduino Uno + L293D + 4x TT Mecanum]
 ```
@@ -33,7 +33,7 @@ Mavjud **`210 × 165 mm`** 2-qavatli fanera 4WD Mecanum korpus (`ESP32-S3` + `Ar
 | `server.py` | FastAPI + SSE + SQLite + Telegram Relay server (qo‘shimcha `websockets`/`requests` siz!) |
 | `store.py` | SQLite (`data/street_robot.db`) va `data/photos/` xotira, GeoJSON eksport |
 | `telegram_client.py` | Sof stdlib Telegram Bot `sendPhoto` (multipart) + `sendLocation` + `sendMessage` |
-| `static/robot.html` | Robot Android PWA (`/robot`): BLE ulanish, kamera/GPS/IMU, stol simulyatsiyasi |
+| `static/robot.html` | Robot Android PWA (`/robot`): BLE ulanish, kamera/GPS/kompas-giroskop, stol simulyatsiyasi |
 | `static/operator.html` | Operator xarita paneli (`/operator`): `A→B` chizish, jonli kuzatuv, Telegram sozlamalari |
 | `static/js/nav_engine.js` | WGS-84 Haversine/bearing, Gyro+Kompas+GPS fusion, Stanley CTE kontroller |
 | `static/js/mission_fsm.js` | Holat mashinasi (`LITTER_PAUSE 1.2s`, `OBSTACLE_WAIT 4s`, `OBSTACLE_AVOID`, `SAFETY_STOP`) |
@@ -75,7 +75,7 @@ Kompyuterni o‘chirib qo‘yganda ham doimiy `https://....onrender.com` havolas
 
 ### 4. Robot Smartfonini ulash (4G da)
 1. Robot ustidagi **Android** telefonda Chrome dan `https://<tunnel>/robot` ni oching.
-2. **ESP32 (BLE) ga ulanish** → `StreetRobot-ESP32` ni tanlang (LED **Ko‘k** bo‘ladi, Uno ga avtomatik `H,0` yuboriladi).
+2. **ESP32 (BLE) ga ulanish** → `StreetRobot-ESP32` ni tanlang (LED **Ko‘k** bo‘ladi).
 3. **Sensor + Kamera Yoqish** tugmasini bosing (kamera, GPS, kompas, giroskop va WakeLock faollashadi).
 
 ### 5. Stolda Simulyatsiya Testi (ko‘chaga chiqmasdan)

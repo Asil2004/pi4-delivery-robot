@@ -1,4 +1,4 @@
-const SHELL_CACHE = "street-robot-shell-v3";
+const SHELL_CACHE = "street-robot-shell-v4";
 const AI_CACHE = "street-robot-ai-v1";
 const KEEP_CACHES = new Set([SHELL_CACHE, AI_CACHE]);
 const MAX_AI_CACHE_ENTRIES = 40;
