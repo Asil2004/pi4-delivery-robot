@@ -61,10 +61,11 @@ Mavjud **`210 × 165 mm`** 2-qavatli fanera 4WD Mecanum korpusda **bitta plata �
 > **Muhim:** ESP8266 da Bluetooth/BLE yo‘q — plata smartfondagi **2.4 GHz Wi-Fi Hotspot** orqali Render HTTPS serveriga ulanadi (~8 Hz).
 
 1. **ATmega328P yuklash:** DIP **`3, 4 = ON`** (qolganlari `OFF`). Arduino IDE da `Arduino Uno` tanlab `arduino_firmware/uno_l293d_omni/uno_l293d_omni.ino` ni yuklang.
-2. **ESP8266 yuklash:** `arduino_firmware/esp8266_street_bridge/wifi_secrets.example.h` dan `wifi_secrets.h` nusxa olib telefon Hotspot **SSID** va **parolini** yozing. DIP **`5, 6, 7 = ON`** (qolganlari `OFF`). `Generic ESP8266 Module` (Flash 4MB) tanlab `esp8266_street_bridge.ino` ni yuklang.
+2. **ESP8266 yuklash:** DIP **`5, 6, 7 = ON`** (qolganlari `OFF`). `Generic ESP8266 Module` (Flash `4MB`) tanlab `esp8266_street_bridge.ino` ni yuklang (`wifi_secrets.h` da Wi-Fi bo‘sh qolishi mumkin!).
 3. **Ish rejimi:** DIP **`1, 2 = ON`** (qolganlari `OFF`) → ESP8266 va ATmega328P ichki `UART @ 115200` orqali simsiz ulanadi.
-4. **LED indikatorlari:** tez miltillash = Wi-Fi ulanmoqda, sekin miltillash = Relay ulangan (`STOP`), doimiy yonib turish = harakatlanmoqda.
-5. **Quvvat:** `L293D Shield` dagi sariq **`PWR`** jumperini olib tashlang (`EXT_PWR` = `7.4V` motor batareyasi, `UNO DC IN` = `7–12V`).
+4. **Telefondan Wi-Fi sozlash (kod yuklamasdan!):** Wi-Fi saqlanmagan bo‘lsa, `15 s` da ulanolmasa, `30 s` uzilib qolsa yoki `GPIO 4` ni `GND` ga tekkizib `RST` bosilsa, plata ochiq **`StreetRobot-Setup`** Wi-Fi nuqtasini ochadi (LED **2 marta qisqa** miltillaydi). Telefondan ulanib **`http://192.168.4.1`** da 2.4 GHz Wi-Fi nomi/parolini kiriting va **Saqlash va Ulash** ni bosing (`EEPROM` ga saqlanadi).
+5. **LED indikatorlari:** tez miltillash = Wi-Fi ulanmoqda · 2 marta qisqa = `StreetRobot-Setup` portali · sekin miltillash = Relay ulangan (`STOP`) · doimiy yonib turish = harakatlanmoqda.
+6. **Quvvat:** `L293D Shield` dagi sariq **`PWR`** jumperini olib tashlang (`EXT_PWR` = `7.4V` motor batareyasi, `UNO DC IN` = `7–12V`).
 
 ### 2. Server va Cloudflare HTTPS Tunnelni ishga tushirish
 1. `street_robot\run_server.bat` ni ishga tushiring (`http://127.0.0.1:8095`).
