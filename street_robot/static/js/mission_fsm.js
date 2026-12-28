@@ -190,7 +190,7 @@ export class MissionController {
     // Global safety checks for active motion states
     if (this.state === STATE.MANUAL) {
       if (!bridgeOk) {
-        this.stop("ESP32 aloqasi uzildi");
+        this.stop("Plata (Wi-Fi) aloqasi uzildi");
         return zeroOut();
       }
       if (this.nowS > this.manualCmd.untilS) {
@@ -226,7 +226,7 @@ export class MissionController {
 
     // 1. Hardware motor link check
     if (!bridgeOk) {
-      this.stop("ESP32 aloqasi uzildi");
+      this.stop("Plata (Wi-Fi) aloqasi uzildi");
       return zeroOut();
     }
 

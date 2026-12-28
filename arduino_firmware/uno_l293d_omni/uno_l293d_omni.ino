@@ -1,34 +1,35 @@
 /*
  * uno_l293d_omni.ino
  * ------------------
- * Autonomous Robot Motion Controller:
- *   ESP32-S3 (GPIO 41 TX -> Uno A2 SoftwareSerial RX @ 38400) or USB Serial @ 115200
- *   <-> Arduino Uno R3
+ * Autonomous Robot Motion Controller (Single-Board UNO+WiFi R3):
+ *   Onboard ESP8266 <-> ATmega328P (Hardware Serial D0/D1 @ 115200, DIP 1,2=ON)
  *   <-> L293D 4-Channel Motor Shield V1 (4x TT motors + Omni/Mecanum wheels)
  *   <-> Front HC-SR04 Ultrasonic Sensor (A0=TRIG, A1=ECHO; or D9/D10)
  *
- * ZERO external libraries required! Uses only built-in <Arduino.h>, <SoftwareSerial.h>.
+ * ZERO external libraries required! Uses only built-in <Arduino.h>.
  *
  * L293D Shield V1 Pinout (74HC595 shift register):
  *   Shift Register: LATCH=12, CLK=4, ENABLE=7, DATA=8
  *   PWM Pins:       M1=11, M2=3, M3=6, M4=5
  *   74HC595 Bits:   Q0=M4A, Q1=M2A, Q2=M1A, Q3=M1B, Q4=M2B, Q5=M3A, Q6=M4B, Q7=M3B
  *
+ * DIP KALIT SOZLAMALARI (UNO+WiFi R3, tashqi sim SHART EMAS!):
+ *   - ATmega328P kod yuklash ("Arduino Uno") : DIP 3, 4 = ON (qolganlari OFF)
+ *   - ESP8266 kod yuklash (4MB Module)        : DIP 5, 6, 7 = ON (qolganlari OFF)
+ *   - Ish rejimi (ESP8266 <-> Uno @ 115200)   : DIP 1, 2 = ON (qolganlari OFF)
+ *
  * MUHIM ULANISH QOIDALARI (Power & Wiring):
  *   1. L293D Shield dagi sariq "PWR" jumperini OLIB TASHLANG!
  *      - EXT_PWR klemalariga 7.4V (2S Li-Ion) motor batareyasini ulang.
- *      - ESP32-S3 va Uno ga alohida 5V stabilizator (UBEC/powerbank) bering.
- *      - ESP32-S3 GND <-> Uno GND umumiy bo'lishi shart!
- *   2. ESP32-S3 <-> Uno (SoftwareSerial @ 38400):
- *      - ESP32-S3 GPIO 41 (TX, 3.3V) -> Uno A2 (RX) (to'g'ridan-to'g'ri)
- *      - Uno A3 (TX, 5V) -> 1k/2k kuchlanish bo'luvchi -> ESP32-S3 RX (ixtiyoriy)
- *      - Uno D0/D1 (USB) kod yuklash va Serial Monitor (115200) uchun bo'sh qoladi!
+ *      - UNO+WiFi DC IN (7-12V) yoki USB orqali alohida quvvat bering.
+ *   2. Ichki PCB UART (@ 115200): DIP 1,2 = ON bo'lganda ESP8266 <-> ATmega328P
+ *      to'g'ridan-to'g'ri ulanadi (A2/A3/A4/A5 bo'sh qoladi!).
  *   3. Motor ulanishi:
  *      M1 = Old-Chap (FL), M2 = Old-O'ng (FR), M3 = Orqa-Chap (RL), M4 = Orqa-O'ng (RR)
  *   4. HC-SR04: VCC->5V, GND->GND, TRIG->A0, ECHO->A1
- *      (Muqobil variant: L293D Servo headerlaridagi D9/D10 pinlari; A4/A5 bo'sh)
+ *      (Muqobil variant: L293D Servo headerlaridagi D9/D10 pinlari; A2/A3/A4/A5 bo'sh)
  *
- * Serial protocol (USB Serial @ 115200, ESP32-S3 SoftwareSerial A2/A3 @ 38400):
+ * Serial protocol (Hardware Serial D0/D1 @ 115200):
  *   "V,<vx>,<vy>,<wz>\n"       (m/s, m/s, rad/s)
  *   "T,<t1>,<t2>,<t3>,<t4>\n"  (per-motor trim 0.50..1.20)
  *   "STOP\n"
@@ -41,13 +42,6 @@
  */
 
 #include <Arduino.h>
-#include <SoftwareSerial.h>
-
-// ESP32-S3 link via SoftwareSerial (keeps USB D0/D1 free for flashing & monitor)
-#define ESP_RX_PIN      A2
-#define ESP_TX_PIN      A3
-#define ESP_BAUD        38400
-SoftwareSerial EspSerial(ESP_RX_PIN, ESP_TX_PIN);
 
 // Kinematics mode:
 //   0 = MODE_SKID_4WD   (parallel 4-wheel skid: vy ignored)
@@ -85,7 +79,7 @@ static const float MAX_LINEAR_MPS   = 0.40f;
 static const float MAX_ANGULAR_RADS = 1.50f;
 static const uint8_t RAMP_STEP      = 26;      // Snappier start/stop/turn per 20 ms tick
 static const unsigned long CTRL_MS  = 20;      // 50 Hz control + ramp loop
-static const unsigned long WATCHDOG_MS = 500;
+static const unsigned long WATCHDOG_MS = 800;
 static const unsigned long TEL_MS   = 250;     // 4 Hz status telemetry
 static const unsigned long MOTOR_TEST_MS = 1000;
 
@@ -114,7 +108,7 @@ float cmdVx = 0.0f, cmdVy = 0.0f, cmdWz = 0.0f;
 unsigned long lastCmdMs  = 0;
 unsigned long lastCtrlMs = 0;
 unsigned long lastTelMs  = 0;
-bool telEnabled = true;
+bool telEnabled = false;  // Keep UART quiet for onboard ESP8266; enable via TEL,1
 
 // Single-motor test state
 bool testMotorActive = false;
@@ -132,11 +126,9 @@ uint8_t usHistIdx = 0;
 float usDistCm = US_MAX_CM;
 unsigned long lastUsMs = 0;
 
-// Serial line buffers (USB + ESP32-S3 SoftwareSerial)
+// Serial line buffer (Hardware Serial D0/D1 @ 115200)
 char rxBuf[64];
 uint8_t rxLen = 0;
-char espRxBuf[48];
-uint8_t espRxLen = 0;
 
 static float median3(float a, float b, float c) {
   if (a > b) { float t = a; a = b; b = t; }
@@ -472,7 +464,6 @@ void setup() {
   initUltrasonic();
 
   Serial.begin(115200);
-  EspSerial.begin(ESP_BAUD);
 
   lastCmdMs = millis();
   lastCtrlMs = lastCmdMs;
@@ -484,7 +475,6 @@ void setup() {
 
 void loop() {
   pollSerial(Serial, rxBuf, rxLen, sizeof(rxBuf));
-  pollSerial(EspSerial, espRxBuf, espRxLen, sizeof(espRxBuf));
 
   updateUltrasonic();
   updateControl();

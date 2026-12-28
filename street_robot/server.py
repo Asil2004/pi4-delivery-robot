@@ -54,6 +54,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
 }
 
 ESP32_STALE_S = 0.60
+BRIDGE_ONLINE_TTL_S = 2.5
 MAX_FRAME_BYTES = 200_000
 MAX_LITTER_PHOTO_BYTES = 2_500_000
 
@@ -240,6 +241,21 @@ def create_app(
     frame_waiters: dict[str, set[asyncio.Event]] = {}
     esp_cmds: dict[str, dict[str, Any]] = {}
     esp_aux_queues: dict[str, deque[str]] = {}
+    bridge_last_poll: dict[str, float] = {}
+    bridge_online_state: dict[str, bool] = {}
+
+    def _bridge_status(robot_id: str) -> dict[str, Any]:
+        with state_lock:
+            last = bridge_last_poll.get(robot_id)
+            age_s = round(max(0.0, time.monotonic() - last), 3) if last is not None else None
+            online = (age_s is not None and age_s <= BRIDGE_ONLINE_TTL_S)
+            prev = bridge_online_state.get(robot_id)
+            bridge_online_state[robot_id] = online
+        payload = {"robot_id": robot_id, "online": online, "age_s": age_s}
+        if prev is not None and prev != online:
+            broker.publish(robot_id, "robot", "bridge_status", payload)
+            broker.publish(robot_id, "operator", "bridge_status", payload)
+        return payload
 
     def _notify_frame(robot_id: str, jpg: bytes) -> None:
         now = time.time()
@@ -389,6 +405,7 @@ def create_app(
             "ok": True,
             "robot_id": rid,
             "online": broker.online_counts(rid),
+            "bridge": _bridge_status(rid),
             "ts": time.time(),
         }
 
@@ -495,6 +512,7 @@ def create_app(
                     "robot_id": rid,
                     "role": role,
                     "online": broker.online_counts(rid),
+                    "bridge": _bridge_status(rid),
                     "config": _masked_config(),
                     "route": init_route,
                     "telemetry": latest_telemetry.get(rid),
@@ -604,6 +622,26 @@ def create_app(
         return {"ok": True, "cmd": cmd}
 
     # ------------------------------------------------------------------ Robot
+    @app.post("/api/robot/drive")
+    async def robot_drive(
+        request: Request,
+        x_auth_token: str | None = Header(default=None),
+        token: str | None = Query(default=None),
+    ):
+        _check_auth(x_auth_token, token)
+        body = await request.json()
+        rid = _get_robot_id(body.get("robot_id"))
+        stop = bool(body.get("stop", False))
+        _set_esp_cmd(
+            rid,
+            float(body.get("vx") or 0.0),
+            float(body.get("vy") or 0.0),
+            float(body.get("wz") or 0.0),
+            stop=stop,
+        )
+        b = _bridge_status(rid)
+        return {"ok": True, "bridge_ok": b["online"], "bridge_age_s": b["age_s"]}
+
     @app.post("/api/robot/telemetry")
     async def robot_telemetry(
         request: Request,
@@ -613,9 +651,11 @@ def create_app(
         _check_auth(x_auth_token, token)
         body = await request.json()
         rid = _get_robot_id(body.get("robot_id"))
+        b = _bridge_status(rid)
         tel = {
             **body,
             "robot_id": rid,
+            "bridge_ok": b["online"],
             "server_ts": time.time(),
         }
         with state_lock:
@@ -634,7 +674,7 @@ def create_app(
             )
 
         broker.publish(rid, "operator", "telemetry", tel)
-        return {"ok": True}
+        return {"ok": True, "bridge_ok": b["online"], "bridge_age_s": b["age_s"]}
 
     @app.post("/api/robot/frame")
     async def upload_frame(
@@ -876,9 +916,10 @@ def create_app(
             headers={"Content-Disposition": 'attachment; filename="litter_reports.geojson"'},
         )
 
-    # ------------------------------------------------------------------ ESP32 Fallback Bridge
+    # ------------------------------------------------------------------ Single-Board UNO+WiFi (ESP8266) Bridge
+    @app.get("/api/bridge/poll")
     @app.get("/api/esp32/poll")
-    async def esp32_poll(
+    async def bridge_poll(
         robot_id: str | None = Query(default=None),
         x_auth_token: str | None = Header(default=None),
         token: str | None = Query(default=None),
@@ -887,14 +928,23 @@ def create_app(
         rid = _get_robot_id(robot_id)
         now = time.monotonic()
         with state_lock:
+            bridge_last_poll[rid] = now
+            prev_online = bridge_online_state.get(rid, False)
+            bridge_online_state[rid] = True
             aux_q = esp_aux_queues.get(rid)
             if aux_q:
-                return PlainTextResponse(aux_q.popleft() + "\n")
-            cmd = esp_cmds.get(rid)
-            if not cmd or (now - cmd["ts"]) > ESP32_STALE_S or cmd.get("stop"):
-                return PlainTextResponse("STOP\n")
-            line = f"V,{cmd['vx']:.3f},{cmd['vy']:.3f},{cmd['wz']:.3f}\n"
-            return PlainTextResponse(line)
+                resp_line = aux_q.popleft() + "\n"
+            else:
+                cmd = esp_cmds.get(rid)
+                if not cmd or (now - cmd["ts"]) > ESP32_STALE_S or cmd.get("stop"):
+                    resp_line = "STOP\n"
+                else:
+                    resp_line = f"V,{cmd['vx']:.3f},{cmd['vy']:.3f},{cmd['wz']:.3f}\n"
+        if not prev_online:
+            payload = {"robot_id": rid, "online": True, "age_s": 0.0}
+            broker.publish(rid, "robot", "bridge_status", payload)
+            broker.publish(rid, "operator", "bridge_status", payload)
+        return PlainTextResponse(resp_line)
 
     return app
 

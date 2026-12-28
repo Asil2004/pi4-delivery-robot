@@ -72,7 +72,7 @@
   <h1>Street Robot — Operator Xarita Paneli</h1>
   <div class="badges">
     <span class="badge" id="bRobot">Robot: offline</span>
-    <span class="badge" id="bBle">BLE: --</span>
+    <span class="badge" id="bBridge">Plata: --</span>
     <span class="badge" id="bGps">GPS: --</span>
     <span class="badge" id="bState">IDLE</span>
     <span class="badge" id="bQueue">Navbat: 0</span>
@@ -151,7 +151,7 @@
       </div>
 
       <div class="tab-pane" id="pane-aux">
-        <div style="font-size:11px;color:var(--muted)">Kelajak modullari (cho'tka, vakuum, dastovka qulfi, chiroq) — ESP32-S3 GPIO 1, 40, 42, 47</div>
+        <div style="font-size:11px;color:var(--muted)">Kelajak modullari (cho'tka, vakuum, dastovka qulfi, chiroq) — UNO+WiFi (ESP8266) GPIO 4, 12, 13, 14</div>
         <div class="aux-row"><span>AUX1 (Cho'tka)</span><input type="range" min="0" max="255" value="0" data-aux="1"><b id="ax1">0</b></div>
         <div class="aux-row"><span>AUX2 (Vakuum)</span><input type="range" min="0" max="255" value="0" data-aux="2"><b id="ax2">0</b></div>
         <div class="aux-row"><span>AUX3 (Qulf/Servo)</span><input type="range" min="0" max="255" value="0" data-aux="3"><b id="ax3">0</b></div>
@@ -476,12 +476,17 @@ function makeRobotIcon(hdgDeg) {
   });
 }
 
+function updateBridgeUi(ok, isSim = false) {
+  const el = $("bBridge");
+  el.textContent = isSim ? "Plata: SIM" : (ok ? "Plata: Wi-Fi ON" : "Plata: OFF");
+  el.className = "badge " + ((ok || isSim) ? "ok" : "err");
+}
+
 function updateTelemetry(t) {
   if (!t) return;
   $("bState").textContent = t.state || "IDLE";
   $("bState").className = "badge " + (t.state === "SAFETY_STOP" ? "err" : t.state === "NAVIGATING" ? "ok" : "warn");
-  $("bBle").textContent = t.sim_mode ? "BLE: SIM" : (t.ble_ok ? "BLE: ON" : "BLE: OFF");
-  $("bBle").className = "badge " + ((t.ble_ok || t.sim_mode) ? "ok" : "err");
+  updateBridgeUi(Boolean(t.bridge_ok), Boolean(t.sim_mode));
   $("bQueue").textContent = `Navbat: ${t.queue_len ?? 0}`;
 
   if (t.lat != null && t.lon != null) {
@@ -596,11 +601,16 @@ function connectSse() {
   es.addEventListener("hello", (ev) => {
     const d = JSON.parse(ev.data);
     updatePresence(d.online);
+    if (d.bridge) updateBridgeUi(Boolean(d.bridge.online), false);
     if (d.route?.waypoints) { waypoints = d.route.waypoints; renderRoute(); }
     if (d.telemetry) updateTelemetry(d.telemetry);
     if (d.config) applyConfigUI(d.config);
   });
   es.addEventListener("presence", (ev) => updatePresence(JSON.parse(ev.data)));
+  es.addEventListener("bridge_status", (ev) => {
+    const d = JSON.parse(ev.data);
+    updateBridgeUi(Boolean(d.online), false);
+  });
   es.addEventListener("telemetry", (ev) => updateTelemetry(JSON.parse(ev.data)));
   es.addEventListener("litter_event", (ev) => upsertLitter(JSON.parse(ev.data)));
   es.addEventListener("litter_update", (ev) => upsertLitter(JSON.parse(ev.data)));

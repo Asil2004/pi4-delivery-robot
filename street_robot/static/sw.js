@@ -1,4 +1,4 @@
-const SHELL_CACHE = "street-robot-shell-v4";
+const SHELL_CACHE = "street-robot-shell-v5";
 const AI_CACHE = "street-robot-ai-v1";
 const KEEP_CACHES = new Set([SHELL_CACHE, AI_CACHE]);
 const MAX_AI_CACHE_ENTRIES = 40;
@@ -11,7 +11,6 @@ const APP_SHELL = [
   "/static/js/nav_engine.js",
   "/static/js/mission_fsm.js",
   "/static/js/vision_engine.js",
-  "/static/js/ble_bridge.js",
   "/static/js/offline_queue.js",
   "/static/js/sim_world.js",
 ];

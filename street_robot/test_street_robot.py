@@ -224,17 +224,38 @@ class StreetRobotServerTests(unittest.TestCase):
         self.assertEqual(geo["features"][0]["geometry"]["coordinates"], [69.240789, 41.311234])
 
     def test_esp32_fallback_poll_and_staleness(self):
-        # Fresh telemetry drives /api/esp32/poll
-        self.call(
+        # Before any bridge poll, health reports bridge offline
+        hcode0, _, hraw0 = self.call("GET", "/api/health?robot_id=robot-1")
+        self.assertEqual(hcode0, 200)
+        self.assertFalse(json.loads(hraw0)["bridge"]["online"])
+
+        # Fast drive endpoint sets command and reports bridge offline before poll
+        dcode, _, draw = self.call(
             "POST",
-            "/api/robot/telemetry",
-            {"robot_id": "robot-1", "state": "NAVIGATING", "vx": 0.25, "vy": 0.0, "wz": -0.3},
+            "/api/robot/drive",
+            {"robot_id": "robot-1", "vx": 0.25, "vy": 0.0, "wz": -0.3, "stop": False},
         )
-        code, _, raw = self.call("GET", "/api/esp32/poll?robot_id=robot-1")
+        self.assertEqual(dcode, 200)
+        self.assertFalse(json.loads(draw)["bridge_ok"])
+
+        # /api/bridge/poll drives motors and marks bridge online
+        code, _, raw = self.call("GET", "/api/bridge/poll?robot_id=robot-1")
         self.assertEqual(code, 200)
         self.assertEqual(raw.decode("utf-8").strip(), "V,0.250,0.000,-0.300")
 
-        # Stale telemetry (> 0.6 s) MUST return STOP
+        hcode1, _, hraw1 = self.call("GET", "/api/health?robot_id=robot-1")
+        self.assertEqual(hcode1, 200)
+        self.assertTrue(json.loads(hraw1)["bridge"]["online"])
+
+        tcode, _, traw = self.call(
+            "POST",
+            "/api/robot/telemetry",
+            {"robot_id": "robot-1", "state": "NAVIGATING", "vx": 0.20, "vy": 0.0, "wz": 0.0},
+        )
+        self.assertEqual(tcode, 200)
+        self.assertTrue(json.loads(traw)["bridge_ok"])
+
+        # Stale telemetry (> 0.6 s) MUST return STOP on legacy alias too
         time.sleep(0.70)
         code_s, _, raw_s = self.call("GET", "/api/esp32/poll?robot_id=robot-1")
         self.assertEqual(code_s, 200)
@@ -242,7 +263,7 @@ class StreetRobotServerTests(unittest.TestCase):
 
         # AUX command passes through queue
         self.call("POST", "/api/operator/cmd", {"robot_id": "robot-1", "cmd": "AUX", "ch": 2, "val": 180})
-        _, _, raw_aux = self.call("GET", "/api/esp32/poll?robot_id=robot-1")
+        _, _, raw_aux = self.call("GET", "/api/bridge/poll?robot_id=robot-1")
         self.assertEqual(raw_aux.decode("utf-8").strip(), "AUX,2,180")
 
     def test_static_pages_and_assets_served(self):
@@ -254,7 +275,6 @@ class StreetRobotServerTests(unittest.TestCase):
             "/static/js/nav_engine.js",
             "/static/js/mission_fsm.js",
             "/static/js/vision_engine.js",
-            "/static/js/ble_bridge.js",
             "/static/js/offline_queue.js",
             "/static/js/sim_world.js",
         ]:
@@ -262,10 +282,13 @@ class StreetRobotServerTests(unittest.TestCase):
             self.assertEqual(code, 200, f"{route} failed with {code}")
             self.assertGreater(len(body), 50, f"{route} returned empty body")
 
-        # Verify /operator removed Locate Me and includes Focus Robot, MJPEG & Google Maps
+        # Verify /operator removed Locate Me and uses single-board ESP8266 bridge UI
         _, _, op_html = self.call("GET", "/operator")
         op_text = op_html.decode("utf-8")
         self.assertNotIn("btnLocateMe", op_text)
+        self.assertNotIn("bBle", op_text)
+        self.assertIn("bBridge", op_text)
+        self.assertIn("ESP8266", op_text)
         self.assertIn("btnFocusRobot", op_text)
         self.assertIn("/api/robot/mjpeg", op_text)
         self.assertIn("mt{s}.google.com", op_text)

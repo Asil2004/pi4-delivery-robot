@@ -57,7 +57,7 @@
       <div class="title">Street Robot • Smartfon Miya</div>
       <div class="badges">
         <span class="badge" id="bRelay">4G: --</span>
-        <span class="badge" id="bBle">BLE: uzilgan</span>
+        <span class="badge err" id="bBridge">Plata: uzilgan</span>
         <span class="badge" id="bGps">GPS: --</span>
         <span class="badge" id="bQueue">Navbat: 0</span>
         <span class="badge" id="bAi">AI: --</span>
@@ -77,7 +77,7 @@
       <canvas id="preview" width="480" height="360"></canvas>
     </div>
     <div class="btn-row" style="margin-top:8px">
-      <button id="btnBle" class="primary">ESP32 (BLE) ga ulanish</button>
+      <button id="btnBridgeCheck" class="primary">📶 Plata Aloqasini Tekshirish</button>
       <button id="btnSensors" class="success">Sensor + Kamera Yoqish</button>
     </div>
     <button id="btnInstallPwa" class="primary" style="display:none;width:100%;margin-top:6px">📲 Ilovani O'rnatish (PWA)</button>
@@ -165,7 +165,6 @@ import {
 } from "/static/js/nav_engine.js";
 import { MissionController, STATE } from "/static/js/mission_fsm.js";
 import { VisionEngine } from "/static/js/vision_engine.js";
-import { BleBridge } from "/static/js/ble_bridge.js";
 import { OfflineReportQueue } from "/static/js/offline_queue.js";
 import { SimWorld } from "/static/js/sim_world.js";
 
@@ -206,6 +205,9 @@ const sim = new SimWorld();
 
 let simMode = false;
 let relayOnline = false;
+let bridgeOnline = false;
+let driveInFlight = false;
+let lastDriveMs = 0;
 let sensorsActive = false;
 let wakeLock = null;
 let eventSource = null;
@@ -272,20 +274,40 @@ $("btnInstallPwa").onclick = async () => {
   $("btnInstallPwa").style.display = "none";
 };
 
-// BLE bridge
-const ble = new BleBridge({
-  onStatusChange: (ok, name) => {
-    $("bBle").textContent = ok ? `BLE: ${name}` : "BLE: uzilgan";
-    $("bBle").className = "badge " + (ok ? "ok" : "err");
-    log(ok ? `ESP32 BLE ulandi (${name})` : `ESP32 BLE uzildi: ${name}`);
-    if (!ok && !simMode) {
-      fsm.stop("ESP32 BLE uzildi");
-    }
-  },
-  onMessage: (line) => {
-    if (line.startsWith("ERR")) log("ESP32: " + line);
-  },
-});
+// Single-board UNO+WiFi (ESP8266) bridge status & drive helpers
+function updateBridgeBadge(ok) {
+  const wasOnline = bridgeOnline;
+  bridgeOnline = Boolean(ok);
+  const el = $("bBridge");
+  el.textContent = bridgeOnline ? "Plata: Wi-Fi ON" : "Plata: uzilgan";
+  el.className = "badge " + (bridgeOnline ? "ok" : "err");
+  if (wasOnline && !bridgeOnline) {
+    log("Plata (UNO+WiFi) aloqasi uzildi!");
+    if (!simMode) fsm.stop("Plata (Wi-Fi) aloqasi uzildi");
+  } else if (!wasOnline && bridgeOnline) {
+    log("Plata (UNO+WiFi) Render orqali ulandi ✓");
+  }
+}
+
+function sendDrive(vx, vy, wz, stop = false) {
+  if (!relayOnline || !navigator.onLine || sim.simulateOffline4G) return;
+  if (!stop && driveInFlight) return;
+  driveInFlight = true;
+  const dCtrl = new AbortController();
+  const dTimer = setTimeout(() => dCtrl.abort(), 1500);
+  fetch("/api/robot/drive", {
+    method: "POST",
+    headers: authHeaders(true),
+    signal: dCtrl.signal,
+    body: JSON.stringify({ robot_id: robotId, vx, vy, wz, stop }),
+  })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => {
+      if (d && typeof d.bridge_ok === "boolean") updateBridgeBadge(d.bridge_ok);
+    })
+    .catch(() => {})
+    .finally(() => { clearTimeout(dTimer); driveInFlight = false; });
+}
 
 // Offline IndexedDB Queue
 const queue = new OfflineReportQueue({
@@ -392,6 +414,9 @@ function connectRelay() {
   eventSource.addEventListener("hello", (ev) => {
     try {
       const data = JSON.parse(ev.data);
+      if (data.bridge && typeof data.bridge.online === "boolean") {
+        updateBridgeBadge(data.bridge.online);
+      }
       if (data.config) applyRemoteConfig(data.config);
       if (data.route && data.route.waypoints) {
         fsm.setRoute(data.route.waypoints, data.route.mode || "A_TO_B");
@@ -399,6 +424,12 @@ function connectRelay() {
         sim.seedForRoute(data.route.waypoints);
         log(`Marshrut yuklandi: ${data.route.waypoints.length} nuqta`);
       }
+    } catch (_e) {}
+  });
+  eventSource.addEventListener("bridge_status", (ev) => {
+    try {
+      const data = JSON.parse(ev.data);
+      if (typeof data.online === "boolean") updateBridgeBadge(data.online);
     } catch (_e) {}
   });
   eventSource.addEventListener("config", (ev) => {
@@ -455,15 +486,14 @@ function handleOperatorCmd(msg) {
     log("PAUZA");
   } else if (cmd === "STOP") {
     fsm.stop("Operator STOP");
-    ble.sendLine("STOP");
+    sendDrive(0, 0, 0, true);
     log("OPERATOR STOP!");
   } else if (cmd === "RETURN_HOME") {
     if (fsm.returnHome()) log("BAZAGA QAYTISH (B→A)");
   } else if (cmd === "MANUAL") {
     fsm.setManual(msg.vx, msg.vy, msg.wz);
   } else if (cmd === "AUX") {
-    ble.sendAux(msg.ch, msg.val);
-    log(`AUX${msg.ch} = ${msg.val}`);
+    log(`AUX${msg.ch} = ${msg.val} (server navbatiga qo'yildi)`);
   } else if (cmd === "REQUEST_WEBRTC") {
     startWebrtcOffer();
   }
@@ -811,8 +841,8 @@ function tick() {
       cliffRisk: Boolean(analysis.cliffRisk),
       nearFreePct: analysis.nearFreePct ?? 100,
       litterCandidate: analysis.litterCandidate,
-      bleConnected: ble.connected,
-      wifiBridgeOk: false,
+      bleConnected: false,
+      wifiBridgeOk: bridgeOnline && relayOnline && !sim.simulateOffline4G,
       simMode,
       relayOnline: relayOnline && !sim.simulateOffline4G,
     },
@@ -827,8 +857,10 @@ function tick() {
   if (simMode) {
     sim.stepKinematics(out.vx, out.wz, dtS);
   }
-  if (ble.connected && !simMode) {
-    ble.sendVelocity(out.vx, out.vy, out.wz);
+  const isMovingCmd = Math.abs(out.vx) > 0.005 || Math.abs(out.vy) > 0.005 || Math.abs(out.wz) > 0.02;
+  if (!simMode && relayOnline && navigator.onLine && !sim.simulateOffline4G && isMovingCmd && (nowMs - lastDriveMs) >= 180) {
+    lastDriveMs = nowMs;
+    sendDrive(out.vx, out.vy, out.wz, false);
   }
 
   if (out.captureLitter) {
@@ -921,12 +953,17 @@ function tick() {
         sectors: analysis.sectors,
         cliff_risk: Boolean(analysis.cliffRisk),
         near_free_pct: analysis.nearFreePct ?? 100,
-        ble_ok: ble.connected,
+        ble_ok: false,
+        bridge_ok: bridgeOnline,
         sim_mode: simMode,
         queue_len: queue.pendingCount,
         ts: Date.now(),
       }),
     })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && typeof d.bridge_ok === "boolean") updateBridgeBadge(d.bridge_ok);
+      })
       .catch(() => {})
       .finally(() => { clearTimeout(tTimer); telemetryInFlight = false; });
   }
@@ -959,17 +996,20 @@ function tick() {
 }
 
 // Button handlers
-$("btnBle").onclick = async () => {
+$("btnBridgeCheck").onclick = async () => {
   try {
-    if (ble.connected) {
-      await ble.disconnect();
-      $("btnBle").textContent = "ESP32 (BLE) ga ulanish";
+    const resp = await fetch(`/api/health?${tokenQuery()}`, { headers: authHeaders(false) });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const d = await resp.json();
+    const ok = Boolean(d?.bridge?.online);
+    updateBridgeBadge(ok);
+    if (ok) {
+      log(`Plata (UNO+WiFi) faol! So'nggi so'rov: ${d.bridge.age_s ?? 0}s oldin`);
     } else {
-      await ble.connect();
-      $("btnBle").textContent = "ESP32 (BLE) ni uzish";
+      log("Plata offline — Hotspot yoqilganini va UNO+WiFi DIP 1,2=ON ekanini tekshiring");
     }
   } catch (err) {
-    log("BLE xato: " + err.message);
+    log("Plata tekshirish xatosi: " + err.message);
   }
 };
 
@@ -987,7 +1027,7 @@ $("btnCalib").onclick = () => {
 $("btnCleanCache").onclick = () => runHousekeeping(true);
 $("btnStop").onclick = () => {
   fsm.stop("FAVQULODDA STOP (telefon)");
-  ble.sendLine("STOP");
+  sendDrive(0, 0, 0, true);
   log("FAVQULODDA STOP bosildi!");
 };
 

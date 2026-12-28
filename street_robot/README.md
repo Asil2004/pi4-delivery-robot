@@ -1,27 +1,35 @@
 # Street Autonomous Robot — Smartfon + GPS + Chiqindi Aniqlash + Telegram Bot
 
-Mavjud **`210 × 165 mm`** 2-qavatli fanera 4WD Mecanum korpus (`ESP32-S3` + `Arduino Uno` + `L293D`) da **hech qanday simni o‘zgartirmasdan** ko‘chada smartfon kamerasi, GPS, kompas va giroskop yordamida **`A → B`** avtonom yurish, chiqindilarni **oflayn** aniqlab aniq koordinata bilan **Telegram Bot** ga yuborish va **2 ta alohida tarmoqdagi** qurilmalardan boshqarish tizimi.
+Mavjud **`210 × 165 mm`** 2-qavatli fanera 4WD Mecanum korpusda **bitta plata — `UNO+WiFi R3 (ATmega328P + ESP8266)` + `L293D Shield V1`** yordamida (tashqi simsiz!) ko‘chada smartfon kamerasi, GPS, kompas va giroskop orqali **`A → B`** avtonom yurish, chiqindilarni **oflayn** aniqlab aniq koordinata bilan **Telegram Bot** ga yuborish va **2 ta alohida tarmoqdagi** qurilmalardan boshqarish tizimi.
 
 ---
 
 ## Arxitektura
 
 ```text
-[Robot Smartfoni (4G)]                         [Operator PC / 2-Tel (alohida Wi-Fi/4G)]
-  Android Chrome PWA (/robot)                    Leaflet Xarita (/operator)
+[Robot Smartfoni (4G + Wi-Fi Hotspot)]         [Operator PC / 2-Tel (alohida Wi-Fi/4G)]
+  Android Chrome PWA (/robot)                    Google Maps / Leaflet (/operator)
   - GPS + Kompas + Giroskop (Fusion)             - A -> B marshrut chizish
   - Kamera: 5-sektor + COCO-SSD + Blob           - START / PAUZA / STOP / D-Pad / AUX
   - IndexedDB oflayn rasm navbati                - Chiqindi pinlari & Jonli kamera
-        │                │                                 │
-        │ BLE 5.0        └──── HTTPS SSE + REST ───────────┘
-        │ (~15 ms)                    │
-        ▼                             ▼
-[ESP32-S3 Dual-Bridge] ◄──── [Python Relay Server :8095 + Cloudflare HTTPS]
-  (Wi-Fi HTTPS zaxira)           - SQLite DB + photos/ + GeoJSON eksport
-        │                        - Telegram Bot sendPhoto + sendLocation
-        │ GPIO 41 -> Uno A2 @ 38400 (V,vx,vy,wz + STOP)
-        ▼
-[Arduino Uno + L293D + 4x TT Mecanum]
+        │                                                  │
+        └───────────── HTTPS SSE + REST ───────────────────┘
+                              │
+                              ▼
+               [Render HTTPS Relay Server :8095]
+                 - /api/robot/drive & /api/bridge/poll
+                 - SQLite DB + photos/ + GeoJSON eksport
+                 - Telegram Bot sendPhoto + sendLocation
+                              ▲
+                              │ Wi-Fi Hotspot -> HTTPS Keep-Alive (~8 Hz)
+                              ▼
+               [UNO+WiFi R3 — ichki ESP8266]
+                 - GPIO 4, 12, 13, 14 (AUX PWM)
+                 - 750 ms watchdog -> STOP
+                              │ Ichki PCB UART @ 115200 (DIP 1,2=ON, nol sim!)
+                              ▼
+               [UNO+WiFi R3 — ATmega328P + L293D + 4x TT Mecanum]
+                 - 800 ms watchdog + HC-SR04 (A0/A1)
 ```
 
 ---
@@ -33,27 +41,30 @@ Mavjud **`210 × 165 mm`** 2-qavatli fanera 4WD Mecanum korpus (`ESP32-S3` + `Ar
 | `server.py` | FastAPI + SSE + SQLite + Telegram Relay server (qo‘shimcha `websockets`/`requests` siz!) |
 | `store.py` | SQLite (`data/street_robot.db`) va `data/photos/` xotira, GeoJSON eksport |
 | `telegram_client.py` | Sof stdlib Telegram Bot `sendPhoto` (multipart) + `sendLocation` + `sendMessage` |
-| `static/robot.html` | Robot Android PWA (`/robot`): BLE ulanish, kamera/GPS/kompas-giroskop, stol simulyatsiyasi |
+| `static/robot.html` | Robot Android PWA (`/robot`): kamera/GPS/kompas-giroskop, plata holati, stol simulyatsiyasi |
 | `static/operator.html` | Operator xarita paneli (`/operator`): `A→B` chizish, jonli kuzatuv, Telegram sozlamalari |
 | `static/js/nav_engine.js` | WGS-84 Haversine/bearing, Gyro+Kompas+GPS fusion, Stanley CTE kontroller |
 | `static/js/mission_fsm.js` | Holat mashinasi (`LITTER_PAUSE 1.2s`, `OBSTACLE_WAIT 4s`, `OBSTACLE_AVOID`, `SAFETY_STOP`) |
 | `static/js/vision_engine.js` | 5-sektor yo‘l filtri + lazy `COCO-SSD` + yerdagi chiqindi blob detektori |
-| `static/js/ble_bridge.js` | Web Bluetooth Nordic-UART GATT mijoz (`StreetRobot-ESP32`) |
 | `static/js/offline_queue.js` | 4G uzilganda chiqindi rasmlarini `IndexedDB` da saqlab avtomatik yuklash |
 | `static/js/sim_world.js` | Stolda `A→B` GPS, virtual chiqindi/odam va 4G uzilishini sinash simulyatori |
 | `run_server.bat` / `run_tunnel.bat` | Server va Cloudflare HTTPS tunnelni ishga tushirish |
-| `../arduino_firmware/esp32s3_street_bridge/` | ESP32-S3 Dual-Bridge firmvare (BLE asosiy + Wi-Fi HTTPS zaxira + 4x AUX PWM) |
+| `../arduino_firmware/uno_l293d_omni/` | UNO+WiFi R3 ATmega328P motor firmvaresi (`Serial @ 115200`, `L293D`, `HC-SR04`) |
+| `../arduino_firmware/esp8266_street_bridge/` | UNO+WiFi R3 ichki ESP8266 Wi-Fi HTTPS ko‘prigi (`~8 Hz` Keep-Alive + 4x AUX PWM) |
 | `../cad/generate_phone_mount_dxf.py` | Mavjud `210×165 mm` fanera `P2_TOP_DECK` ga tushadigan 3 mm smartfon tutqich DXF |
 
 ---
 
 ## Ishga Tushirish (Bosqichma-bosqich)
 
-### 1. ESP32-S3 ga firmvare yuklash
-1. `arduino_firmware/esp32s3_street_bridge/esp32s3_street_bridge.ino` faylini Arduino IDE da oching (`Freenove ESP32-S3 WROOM`).
-2. `wifi_secrets.example.h` dan `wifi_secrets.h` nusxa oling (BLE asosiy rejimda Wi-Fi bo‘sh qolishi mumkin).
-3. Yuklang — simlarni o‘zgartirish shart emas (`GPIO 41 -> Uno A2`, `GND <-> GND`).
-4. Quvvat yongach IO48 LED **Qizil** yonadi (BLE kutmoqda).
+### 1. Yagona `UNO+WiFi R3` platasiga firmvare yuklash (DIP kalitlar)
+> **Muhim:** ESP8266 da Bluetooth/BLE yo‘q — plata smartfondagi **2.4 GHz Wi-Fi Hotspot** orqali Render HTTPS serveriga ulanadi (~8 Hz).
+
+1. **ATmega328P yuklash:** DIP **`3, 4 = ON`** (qolganlari `OFF`). Arduino IDE da `Arduino Uno` tanlab `arduino_firmware/uno_l293d_omni/uno_l293d_omni.ino` ni yuklang.
+2. **ESP8266 yuklash:** `arduino_firmware/esp8266_street_bridge/wifi_secrets.example.h` dan `wifi_secrets.h` nusxa olib telefon Hotspot **SSID** va **parolini** yozing. DIP **`5, 6, 7 = ON`** (qolganlari `OFF`). `Generic ESP8266 Module` (Flash 4MB) tanlab `esp8266_street_bridge.ino` ni yuklang.
+3. **Ish rejimi:** DIP **`1, 2 = ON`** (qolganlari `OFF`) → ESP8266 va ATmega328P ichki `UART @ 115200` orqali simsiz ulanadi.
+4. **LED indikatorlari:** tez miltillash = Wi-Fi ulanmoqda, sekin miltillash = Relay ulangan (`STOP`), doimiy yonib turish = harakatlanmoqda.
+5. **Quvvat:** `L293D Shield` dagi sariq **`PWR`** jumperini olib tashlang (`EXT_PWR` = `7.4V` motor batareyasi, `UNO DC IN` = `7–12V`).
 
 ### 2. Server va Cloudflare HTTPS Tunnelni ishga tushirish
 1. `street_robot\run_server.bat` ni ishga tushiring (`http://127.0.0.1:8095`).
@@ -73,10 +84,11 @@ Kompyuterni o‘chirib qo‘yganda ham doimiy `https://....onrender.com` havolas
 2. Botga bir marta `/start` yozing va **Chat ID** ingizni bilib oling (yoki guruhga qo‘shing).
 3. `https://<tunnel>/operator` → **⚙ Sozlamalar & Telegram** → Token va Chat ID kiriting → **Saqlash** → **Telegram Test Xabar**.
 
-### 4. Robot Smartfonini ulash (4G da)
-1. Robot ustidagi **Android** telefonda Chrome dan `https://<tunnel>/robot` ni oching.
-2. **ESP32 (BLE) ga ulanish** → `StreetRobot-ESP32` ni tanlang (LED **Ko‘k** bo‘ladi).
-3. **Sensor + Kamera Yoqish** tugmasini bosing (kamera, GPS, kompas, giroskop va WakeLock faollashadi).
+### 4. Robot Smartfonini ulash (4G + Wi-Fi Hotspot)
+1. Smartfonda **4G** va **2.4 GHz Wi-Fi Hotspot** ni yoqing (SSID/parol `wifi_secrets.h` bilan bir xil).
+2. Android Chrome da `https://<relay>/robot` ni oching.
+3. **📶 Plata Aloqasini Tekshirish** tugmasini bosing → **`Plata: Wi-Fi ON`** bo‘lishi kerak.
+4. **Sensor + Kamera Yoqish** tugmasini bosing (kamera, GPS, kompas, giroskop va WakeLock faollashadi).
 
 ### 5. Stolda Simulyatsiya Testi (ko‘chaga chiqmasdan)
 1. `/robot` da **Stol Simulyatsiyasi** → **SIM START (A→B)**.
@@ -88,7 +100,7 @@ Kompyuterni o‘chirib qo‘yganda ham doimiy `https://....onrender.com` havolas
 ## Ko‘chada Sinashdan Oldin Tekshiruv Ro‘yxati
 - [ ] `3 mm` fanera smartfon tutqich (`cad/phone_mount_3mm.dxf`) `P2_TOP_DECK` slotlariga mahkam o‘rnatilgan va kamera oynasi ochiq.
 - [ ] Telefon ekrani yorqin va WakeLock faol.
-- [ ] `/robot` da **GPS ±1.5–6 m**, **BLE: StreetRobot-ESP32**, **4G: ON**.
+- [ ] `/robot` da **GPS ±1.5–6 m**, **Plata: Wi-Fi ON**, **4G: ON**.
 - [ ] **Yo‘lni Kalibrovka** tugmasi toza asfalt/trotuarga qaratilgan holda bosilgan.
 - [ ] Operator `/operator` da **A → B** marshrut chizib **Marshrutni Yuborish** → **START (A→B)**.
 - [ ] Dastlabki sinovda robot yonida yurib, **FAVQULODDA STOP** tugmasini tayyor tuting.

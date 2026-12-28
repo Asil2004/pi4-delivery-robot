@@ -162,7 +162,7 @@ def build_bottom_deck(msp, ox, oy):
     # REAR: Arduino Uno R3 + L293D (USB-B faces -X back edge for easy flashing!)
     ux0, uy0 = -88.0, -26.65
     engrave_rect(msp, ox + ux0 + 34.3, oy + uy0 + 26.65, 68.6, 53.3)
-    label(msp, "UNO+L293D", ox + ux0 + 36.0, oy, height=3.5)
+    label(msp, "UNO+WiFi+L293D", ox + ux0 + 36.0, oy, height=3.1)
     label(msp, "<-USB", ox + ux0 + 9.0, oy + 14.0, height=2.6)
     for hx, hy in [(14.0, 2.5), (15.2, 50.8), (66.0, 7.6), (66.0, 35.6)]:
         hole(msp, ox + ux0 + hx, oy + uy0 + hy, M3_D)
@@ -209,12 +209,8 @@ def build_top_deck(msp, ox, oy):
     for sx, sy in [(-78.0, 48.0), (-78.0, -48.0), (8.0, 48.0), (8.0, -48.0)]:
         slot(msp, ox + sx, oy + sy, 14.0, 3.5, horiz=True)
 
-    # Wire pass-through slot between cargo & ESP32
+    # Wire pass-through slot between cargo & front mast
     slot(msp, ox + 31.0, oy, 22.0, 8.0, horiz=False)
-
-    # Freenove ESP32-S3 WROOM (28 x 64 mm transverse, camera FPC faces +X!)
-    engrave_rect(msp, ox + 56.0, oy, 28.0, 64.0)
-    label(msp, "ESP32-S3", ox + 56.0, oy, height=3.4, rot=90)
 
     # Camera mast slots (J6): X=+85, Y=±17 mm (31.0 mm clear gap for P7_CAM_PLATE!)
     for py in (17.0, -17.0):
