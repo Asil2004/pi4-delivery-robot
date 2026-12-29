@@ -32,6 +32,7 @@ except ImportError:
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INDEX_PATH = os.path.join(HERE, "index.html")
+PWA_DIR = os.path.join(HERE, "pwa")
 DEPTH_PATH = os.path.join(HERE, "depth_cam.json")
 CALIB_PATH = os.path.join(HERE, "calib.json")
 STATIONS_PATH = os.path.join(HERE, "stations.json")
@@ -913,6 +914,25 @@ def make_handler(poller, esp, cam4k=None, calib=None, speaker=None, marker_det=N
             if u.path == "/":
                 with open(INDEX_PATH, "rb") as f:
                     self._send_bytes(200, f.read(), "text/html; charset=utf-8")
+                return
+
+            pwa_routes = {
+                "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json; charset=utf-8"),
+                "/sw.js": ("sw.js", "application/javascript; charset=utf-8"),
+                "/icons/icon-192.png": ("icon-192.png", "image/png"),
+                "/icons/icon-512.png": ("icon-512.png", "image/png"),
+                "/icons/icon-maskable-512.png": ("icon-maskable-512.png", "image/png"),
+                "/icons/icon.svg": ("icon.svg", "image/svg+xml; charset=utf-8"),
+                "/favicon.ico": ("icon-192.png", "image/png"),
+            }
+            if u.path in pwa_routes:
+                fname, ctype = pwa_routes[u.path]
+                fpath = os.path.join(PWA_DIR, fname)
+                if os.path.isfile(fpath):
+                    with open(fpath, "rb") as f:
+                        self._send_bytes(200, f.read(), ctype)
+                else:
+                    self._send_json(404, {"ok": False, "error": "PWA fayli topilmadi"})
                 return
 
             if u.path == "/api/state":
