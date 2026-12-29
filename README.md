@@ -11,6 +11,7 @@
 [![Reloc](https://img.shields.io/badge/Localization-360%C2%B0%20~209ms-6366F1)](#asosiy-imkoniyatlar-va-amaliy-foyda)
 [![Video](https://img.shields.io/badge/WebRTC-4K%20%2F%20QR-8B5CF6)](#asosiy-imkoniyatlar-va-amaliy-foyda)
 [![Tests](https://img.shields.io/badge/Tests-20%2F20%20Passing-22C55E)](pi4_delivery_dashboard/test_delivery_logic.py)
+[![Portal](https://img.shields.io/badge/GitHub%20Pages-Kirish%20Portali-0EA5E9?logo=githubpages&logoColor=white)](https://asil2004.github.io/pi4-delivery-robot/)
 
 </div>
 
@@ -41,6 +42,7 @@
 
 | Sana | Yangilik / O‘zgarish | Amaliy Foyda va Natija |
 | :--- | :--- | :--- |
+| **2026-12-29** | **Doimiy GitHub Pages kirish portali (`docs/index.html`)** | [asil2004.github.io/pi4-delivery-robot](https://asil2004.github.io/pi4-delivery-robot/) orqali IP eslab qolmasdan 1 bosishda `pi4.local:8090`, Tailscale (`100.96.185.127:8090`) va saqlangan LAN IP (`?ip=...&go=1`) ga kirish imkoniyati; motor boshqaruvi xavfsiz shaxsiy tarmoqda qoladi |
 | **2026-12-27** | **Smartfon + GPS + Chiqindi Aniqlash + Telegram Bot (`street_robot/`)** | Mavjud `210×165 mm` 4WD Mecanum korpus uchun Android Chrome PWA (`/robot`), Operator Leaflet xaritasi (`/operator`), Python Relay + SQLite + Telegram `sendPhoto`/`sendLocation` server, Dual-Bridge ESP32-S3 firmvare (BLE asosiy + Wi-Fi HTTPS zaxira), oflayn `IndexedDB` navbat, stol simulyatori va `3 mm` fanera smartfon tutqich DXF qo‘shildi |
 | **2026-12-28** | **`To'siq (HP60C)` (`FloorVision`) talabga ko‘ra uyg‘otish tuzatildi** | `touch()` va oqim kutish sikli tuzatildi: boshqa tablarda CPU tejab uxlaydi, **`To'siq (HP60C)`** bosilishi bilan darhol jonli RGB+3D kadr chiqadi (`200 OK`, `~29 KB` JPEG, `1.8 ms`); LD19 (`0.69 m`) va HP60C (`0.70 m`) 1 sm aniqlikda mos |
 | **2026-12-28** | **To‘g‘ridan-to‘g‘ri Pi 4 GPIO (`lgpio`) BTS7960 drayveri (`gpio_motors.py`)** | ESP32 siz `RPWM`/`LPWM` (`GPIO 17, 27, 22, 23`, boot-safe `LOW`) orqali ishlash, shoot-through himoyasi, `0.75 s` watchdog va UI yo‘nalish almashtirgichi qo‘shildi; Pi 4 da `20/20` test o‘tdi va barcha 4 pin `op -- pd \| lo` (`0V`) da tasdiqlandi |

@@ -1,0 +1,567 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Pi 4 Delivery Robot — Doimiy Kirish Portali</title>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --bg-2: #0f172a;
+      --card: #111b2e;
+      --line: #223250;
+      --text: #e6eefc;
+      --muted: #93a4c3;
+      --sky: #38bdf8;
+      --emerald: #22c55e;
+      --amber: #f59e0b;
+      --indigo: #818cf8;
+      --btn: #1b2a47;
+      --btn-hover: #24375c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Arial, sans-serif;
+      background:
+        radial-gradient(900px 420px at 15% -10%, rgba(56, 189, 248, 0.14), transparent 60%),
+        radial-gradient(760px 380px at 90% 0%, rgba(34, 197, 94, 0.10), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 24px 16px 40px;
+    }
+    .wrap {
+      max-width: 920px;
+      margin: 0 auto;
+    }
+    .hero {
+      background: linear-gradient(180deg, rgba(17, 27, 46, 0.96), rgba(15, 23, 42, 0.92));
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding: 26px 24px;
+      margin-bottom: 18px;
+      display: flex;
+      gap: 18px;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--sky);
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.28);
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--emerald);
+      box-shadow: 0 0 10px rgba(34, 197, 94, 0.75);
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: clamp(22px, 3.2vw, 29px);
+      letter-spacing: -0.02em;
+    }
+    .sub {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    .quick-cta {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+      min-width: 220px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      border: 1px solid var(--line);
+      background: var(--btn);
+      color: var(--text);
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 14px;
+      padding: 10px 16px;
+      border-radius: 11px;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.08s ease;
+    }
+    .btn:hover { background: var(--btn-hover); border-color: #36507d; }
+    .btn:active { transform: translateY(1px); }
+    .btn.primary {
+      background: linear-gradient(135deg, #0ea5e9, #2563eb);
+      border-color: rgba(125, 211, 252, 0.45);
+      color: #fff;
+      width: 100%;
+    }
+    .btn.primary:hover { filter: brightness(1.06); }
+    .btn.emerald {
+      background: linear-gradient(135deg, #16a34a, #059669);
+      border-color: rgba(134, 239, 172, 0.35);
+      color: #fff;
+    }
+    .btn.indigo {
+      background: linear-gradient(135deg, #4f46e5, #6366f1);
+      border-color: rgba(165, 180, 252, 0.35);
+      color: #fff;
+    }
+    .btn.sm {
+      font-size: 12.5px;
+      padding: 7px 12px;
+      border-radius: 9px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 16px;
+    }
+    @media (max-width: 820px) {
+      .grid { grid-template-columns: 1fr; }
+      .quick-cta { align-items: stretch; width: 100%; }
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card.featured {
+      border-color: rgba(56, 189, 248, 0.48);
+      box-shadow: 0 10px 28px rgba(14, 165, 233, 0.08);
+    }
+    .card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .pill {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding: 3px 8px;
+      border-radius: 999px;
+    }
+    .pill.sky { background: rgba(56, 189, 248, 0.14); color: var(--sky); }
+    .pill.indigo { background: rgba(129, 140, 248, 0.16); color: var(--indigo); }
+    .pill.amber { background: rgba(245, 158, 11, 0.15); color: var(--amber); }
+    .card h2 {
+      margin: 0;
+      font-size: 16.5px;
+    }
+    .url {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+      color: #dbeafe;
+      background: #0a1020;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      padding: 8px 10px;
+      word-break: break-all;
+    }
+    .desc {
+      margin: 0;
+      font-size: 13px;
+      color: var(--muted);
+      flex: 1;
+    }
+    .fields {
+      display: grid;
+      grid-template-columns: 1fr 82px;
+      gap: 8px;
+    }
+    label.fld {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    input[type="text"], input[type="number"] {
+      width: 100%;
+      background: #0a1020;
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      padding: 8px 10px;
+      font-size: 13px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      outline: none;
+    }
+    input:focus { border-color: var(--sky); }
+    .row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .pref {
+      font-size: 12px;
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .info {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 18px 20px;
+      display: grid;
+      gap: 12px;
+    }
+    .info h3 {
+      margin: 0;
+      font-size: 15px;
+    }
+    .note {
+      margin: 0;
+      font-size: 13px;
+      color: var(--muted);
+      border-left: 3px solid var(--emerald);
+      padding: 6px 12px;
+      background: rgba(34, 197, 94, 0.06);
+      border-radius: 0 9px 9px 0;
+    }
+    .cmd-box {
+      display: flex;
+      gap: 8px;
+      align-items: stretch;
+      flex-wrap: wrap;
+    }
+    .cmd {
+      flex: 1;
+      min-width: 240px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12.5px;
+      color: #a7f3d0;
+      background: #0a1020;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      padding: 10px 12px;
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+    .toast {
+      font-size: 12px;
+      color: var(--emerald);
+      min-height: 18px;
+    }
+    .footer {
+      margin-top: 16px;
+      text-align: center;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .footer a { color: var(--sky); text-decoration: none; }
+    .footer a:hover { text-decoration: underline; }
+    .pref-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 10px 14px;
+      margin-bottom: 16px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    select {
+      background: #0a1020;
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 5px 8px;
+      font-size: 12.5px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div>
+        <div class="badge"><span class="dot"></span> Doimiy GitHub Pages Portali</div>
+        <h1>Pi 4 Delivery Robot — Kirish Portali</h1>
+        <p class="sub">50×50 sm · LD19 360° LiDAR + HP60C 3D RGB-D + GPIO BTS7960 (<code>17, 27 / 22, 23</code>)</p>
+      </div>
+      <div class="quick-cta">
+        <a id="btnQuickOpen" class="btn primary" href="http://pi4.local:8090">Robot panelini ochish ↗</a>
+        <div id="quickLabel" style="font-size:11.5px;color:var(--muted);">Standart: http://pi4.local:8090</div>
+      </div>
+    </header>
+
+    <div class="pref-bar">
+      <div class="row">
+        <span>Yuqoridagi tezkor tugma uchun afzal manzil:</span>
+        <select id="selPref">
+          <option value="mdns">Mahalliy Wi-Fi (pi4.local)</option>
+          <option value="tailscale">Tailscale VPN (100.96.185.127)</option>
+          <option value="lan">Saqlangan LAN IP</option>
+        </select>
+      </div>
+      <span id="prefHint">Avto-ochish uchun URL oxiriga <code>?go=1</code> qo‘shishingiz mumkin</span>
+    </div>
+
+    <section class="grid">
+      <article class="card featured">
+        <div class="card-top">
+          <h2>1. Mahalliy Wi-Fi</h2>
+          <span class="pill sky">Tavsiya</span>
+        </div>
+        <div class="url">http://pi4.local:8090</div>
+        <p class="desc">
+          <strong>IP kerak emas.</strong> <code>qalqon1</code>, <code>CAIL</code> yoki boshqa bitta Wi-Fi tarmoqda bo‘lsangiz, mDNS orqali avtomatik ishlaydi.
+        </p>
+        <div class="row">
+          <a class="btn primary" style="flex:1" href="http://pi4.local:8090">Ochish (pi4.local)</a>
+          <button class="btn sm" type="button" data-copy="http://pi4.local:8090">Nusxa</button>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-top">
+          <h2>2. Tailscale VPN</h2>
+          <span class="pill indigo">Doimiy Global</span>
+        </div>
+        <div class="url">http://100.96.185.127:8090</div>
+        <p class="desc">
+          Istalgan Wi-Fi yoki mobil internetdan o‘zgarmas statik IP. Qurilmangizda <strong>Tailscale</strong> ilovasini yoqib kirishingiz kifoya.
+        </p>
+        <div class="row">
+          <a class="btn indigo" style="flex:1" href="http://100.96.185.127:8090">Ochish (Tailscale)</a>
+          <button class="btn sm" type="button" data-copy="http://100.96.185.127:8090">Nusxa</button>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-top">
+          <h2>3. Saqlangan LAN IP</h2>
+          <span class="pill amber">Qo‘lda IP</span>
+        </div>
+        <div class="fields">
+          <label class="fld">
+            Host / IP manzil
+            <input id="inpIp" type="text" placeholder="192.168.61.156" value="192.168.61.156">
+          </label>
+          <label class="fld">
+            Port
+            <input id="inpPort" type="number" min="1" max="65535" value="8090">
+          </label>
+        </div>
+        <div id="lanPreview" class="url">http://192.168.61.156:8090</div>
+        <div class="row">
+          <a id="btnOpenLan" class="btn emerald" style="flex:1" href="http://192.168.61.156:8090">Ochish</a>
+          <button id="btnSaveLan" class="btn sm" type="button">Saqlash</button>
+          <button id="btnCopyLan" class="btn sm" type="button">Nusxa</button>
+        </div>
+      </article>
+    </section>
+
+    <section class="info">
+      <h3>Xavfsizlik va <code>qalqon1</code> Wi-Fi sozlash</h3>
+      <p class="note">
+        <strong>Xavfsizlik eslatmasi:</strong> Robot motorlari boshqaruvi ochiq internetga (autentifikatsiyasiz tunnelga) chiqarilmagan — begonalar robotni masofadan boshqara olmasligi uchun faqat shaxsiy Wi-Fi (<code>pi4.local</code> / LAN IP) yoki shifrlangan <strong>Tailscale</strong> (<code>100.96.185.127</code>) orqali ishlaydi.
+      </p>
+      <div style="font-size:13px;color:var(--muted);">
+        Pi 4 da <code>qalqon1</code> Wi-Fi ga doimiy o‘tish va yangi IP ni ko‘rish (Pi terminalida 1 qator):
+      </div>
+      <div class="cmd-box">
+        <div id="wifiCmd" class="cmd">sudo nmcli con mod qalqon1 connection.autoconnect-priority 50 && sudo nmcli con up qalqon1 && hostname -I</div>
+        <button class="btn sm" type="button" data-copy="sudo nmcli con mod qalqon1 connection.autoconnect-priority 50 && sudo nmcli con up qalqon1 && hostname -I">Buyruqni nusxalash</button>
+      </div>
+      <div id="toast" class="toast" aria-live="polite"></div>
+    </section>
+
+    <footer class="footer">
+      Manba kodi va hujjatlar:
+      <a href="https://github.com/Asil2004/pi4-delivery-robot" target="_blank" rel="noopener">github.com/Asil2004/pi4-delivery-robot</a>
+      · Yangi IP bilan ochish: <code>?ip=192.168.X.X&amp;port=8090</code>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      const DEFAULTS = {
+        mdns: "http://pi4.local:8090",
+        tailscale: "http://100.96.185.127:8090",
+        lanIp: "192.168.61.156",
+        lanPort: "8090",
+        pref: "mdns"
+      };
+      const KEYS = {
+        ip: "pi4_portal_lan_ip",
+        port: "pi4_portal_lan_port",
+        pref: "pi4_portal_pref"
+      };
+
+      const inpIp = document.getElementById("inpIp");
+      const inpPort = document.getElementById("inpPort");
+      const lanPreview = document.getElementById("lanPreview");
+      const btnOpenLan = document.getElementById("btnOpenLan");
+      const btnSaveLan = document.getElementById("btnSaveLan");
+      const btnCopyLan = document.getElementById("btnCopyLan");
+      const selPref = document.getElementById("selPref");
+      const btnQuickOpen = document.getElementById("btnQuickOpen");
+      const quickLabel = document.getElementById("quickLabel");
+      const toast = document.getElementById("toast");
+
+      let toastTimer = null;
+      function showToast(msg) {
+        toast.textContent = msg;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { toast.textContent = ""; }, 2600);
+      }
+
+      function normalizeHost(raw) {
+        return String(raw || "")
+          .trim()
+          .replace(/^https?:\/\//i, "")
+          .replace(/\/.*$/, "")
+          .replace(/:\d+$/, "");
+      }
+
+      function normalizePort(raw) {
+        const n = parseInt(String(raw || DEFAULTS.lanPort), 10);
+        if (!Number.isFinite(n) || n < 1 || n > 65535) return DEFAULTS.lanPort;
+        return String(n);
+      }
+
+      function lanUrl() {
+        const host = normalizeHost(inpIp.value) || DEFAULTS.lanIp;
+        const port = normalizePort(inpPort.value);
+        return `http://${host}:${port}`;
+      }
+
+      function targetUrl(pref) {
+        if (pref === "tailscale") return DEFAULTS.tailscale;
+        if (pref === "lan") return lanUrl();
+        return DEFAULTS.mdns;
+      }
+
+      function syncUi() {
+        const url = lanUrl();
+        lanPreview.textContent = url;
+        btnOpenLan.href = url;
+
+        const pref = selPref.value || DEFAULTS.pref;
+        const qUrl = targetUrl(pref);
+        btnQuickOpen.href = qUrl;
+        quickLabel.textContent = "Standart: " + qUrl;
+      }
+
+      function copyText(txt) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(txt).then(
+            () => showToast("Nusxalandi: " + txt),
+            () => fallbackCopy(txt)
+          );
+        } else {
+          fallbackCopy(txt);
+        }
+      }
+
+      function fallbackCopy(txt) {
+        const ta = document.createElement("textarea");
+        ta.value = txt;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand("copy");
+          showToast("Nusxalandi: " + txt);
+        } catch (_) {
+          showToast("Qo‘lda nusxalang: " + txt);
+        }
+        document.body.removeChild(ta);
+      }
+
+      // Load saved preferences
+      try {
+        const savedIp = localStorage.getItem(KEYS.ip);
+        const savedPort = localStorage.getItem(KEYS.port);
+        const savedPref = localStorage.getItem(KEYS.pref);
+        if (savedIp) inpIp.value = normalizeHost(savedIp);
+        if (savedPort) inpPort.value = normalizePort(savedPort);
+        if (savedPref && ["mdns", "tailscale", "lan"].includes(savedPref)) selPref.value = savedPref;
+      } catch (_) {}
+
+      // Apply URL query overrides (?ip=...&port=...&target=...&go=1)
+      const params = new URLSearchParams(location.search);
+      const qIp = params.get("ip");
+      const qPort = params.get("port");
+      const qTarget = params.get("target");
+      if (qIp) {
+        inpIp.value = normalizeHost(qIp);
+        try { localStorage.setItem(KEYS.ip, inpIp.value); } catch (_) {}
+      }
+      if (qPort) {
+        inpPort.value = normalizePort(qPort);
+        try { localStorage.setItem(KEYS.port, inpPort.value); } catch (_) {}
+      }
+      if (qTarget && ["mdns", "tailscale", "lan"].includes(qTarget)) {
+        selPref.value = qTarget;
+      } else if (qIp && !params.get("target")) {
+        selPref.value = "lan";
+      }
+
+      syncUi();
+
+      inpIp.addEventListener("input", syncUi);
+      inpPort.addEventListener("input", syncUi);
+
+      btnSaveLan.addEventListener("click", () => {
+        inpIp.value = normalizeHost(inpIp.value) || DEFAULTS.lanIp;
+        inpPort.value = normalizePort(inpPort.value);
+        try {
+          localStorage.setItem(KEYS.ip, inpIp.value);
+          localStorage.setItem(KEYS.port, inpPort.value);
+        } catch (_) {}
+        syncUi();
+        showToast("Saqlandi: " + lanUrl());
+      });
+
+      btnCopyLan.addEventListener("click", () => copyText(lanUrl()));
+
+      selPref.addEventListener("change", () => {
+        try { localStorage.setItem(KEYS.pref, selPref.value); } catch (_) {}
+        syncUi();
+        showToast("Tezkor tugma yangilandi: " + targetUrl(selPref.value));
+      });
+
+      document.querySelectorAll("[data-copy]").forEach((btn) => {
+        btn.addEventListener("click", () => copyText(btn.getAttribute("data-copy") || ""));
+      });
+
+      if (params.get("go") === "1") {
+        window.location.replace(targetUrl(selPref.value));
+      }
+    })();
+  </script>
+</body>
+</html>
