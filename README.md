@@ -10,7 +10,7 @@
 [![SLAM](https://img.shields.io/badge/SLAM-2D%20%2B%203D%20Isometric-10B981)](#asosiy-imkoniyatlar-va-amaliy-foyda)
 [![Reloc](https://img.shields.io/badge/Localization-360%C2%B0%20~209ms-6366F1)](#asosiy-imkoniyatlar-va-amaliy-foyda)
 [![Video](https://img.shields.io/badge/WebRTC-4K%20%2F%20QR-8B5CF6)](#asosiy-imkoniyatlar-va-amaliy-foyda)
-[![Tests](https://img.shields.io/badge/Tests-21%2F21%20Passing-22C55E)](pi4_delivery_dashboard/test_delivery_logic.py)
+[![Tests](https://img.shields.io/badge/Tests-22%2F22%20Passing-22C55E)](pi4_delivery_dashboard/test_delivery_logic.py)
 [![Portal](https://img.shields.io/badge/GitHub%20Pages-Kirish%20Portali-0EA5E9?logo=githubpages&logoColor=white)](https://asil2004.github.io/pi4-delivery-robot/)
 
 </div>
@@ -23,7 +23,7 @@
 
 | # | Yangilik / Imkoniyat | Texnik Yechim | Foydalanuvchiga Amaliy Foyda |
 | :-: | :--- | :--- | :--- |
-| 1 | **2D + 3D SLAM va Xaritani Qulflash (`SAQLANGAN`)** | LD19 2D + HP60C 3D occupancy grid; `map_locked=True` `save()` / `load()` da avtomatik yoqiladi | Xonani bir marta skanerlab saqlaysiz — keyingi ishga tushirishlarda va shovqinli harakatlarda **xarita buzilmaydi va ustiga chizilmaydi** |
+| 1 | **2D + 3D SLAM (`60×60 m`) va Xaritani Qulflash (`SAQLANGAN`)** | LD19 2D + HP60C 3D occupancy grid (`1200×1200`, `5 sm/katak`, `±30 m`, mahalliy ROI tezlashtirish); `map_locked=True` `save()` / `load()` da avtomatik yoqiladi | Katta zallar va koridorlarni **to‘liq `60×60 m` (`3600 m²`)** maydonda skanerlab saqlaysiz; eski `400×400` xaritalar avtomatik moslashadi va buzilmaydi |
 | 2 | **360° Global Lokalizatsiya (`Joyimni Top (360°)`)** | 2 bosqichli qidiruv: bo‘sh xona bo‘ylab `48` nur × `36` burchak (`10°`) → Top-8 2D+3D balandlik tekshiruvi (`~209 ms`, `3 sm / 0.0°` takrorlanish) | Robotni qo‘lda ko‘tarib xonaning istalgan joyiga qo‘ysangiz ham, **qayerda va qaysi tomonga qarab turganini o‘zi avtomatik topadi** |
 | 3 | **3D Izometrik Xarita & `HP60C 3D Boyitish`** | `3D Xarita (HP60C)` jonli oqimi, balandlik bo‘yicha ranglangan ustunlar (`<0.4 m` / `0.4–0.9 m` / `>0.9 m`), `50×50 sm` robot prizmasi | Stol oyoqlari, past qutilar va osilib turgan to‘siqlarni **2D chiziqlardan tashqari hajmli 3D ko‘rinishda** yaqqol ko‘rasiz |
 | 4 | **To‘g‘ri Chiziqli Marshrut + `A*` + Stanley CTE** | Ochiq yo‘lda 2 nuqtali to‘g‘ri chiziq; to‘siqda `string-pulling` `A*` (`INFLATE_M = 0.38 m`), Stanley ko‘ndalang xatolik tuzatishi va pulsli burilish | Robot **zigzag qilib silkinmaydi**, `50×50 sm` korpusi bilan eshik va mebellardan **silliq, to‘g‘ri va xavfsiz** o‘tadi |
@@ -43,6 +43,7 @@
 
 | Sana | Yangilik / O‘zgarish | Amaliy Foyda va Natija |
 | :--- | :--- | :--- |
+| **2026-12-29** | **SLAM maydoni `9×` kattalashtirildi: `20×20 m → 60×60 m` (`±30 m`, `1200×1200`)** | Katta xona va koridorlar `5 sm` aniqlikda to‘liq sig‘adi (`3600 m²`), mahalliy ROI `_integrate_2d()` va bounding-box blur bilan tezlik saqlandi (`RAM 6.2%`), eski `400×400` xaritalar markazdan avtomatik moslashadi (`_fit_grid_array`); `22/22 ALL_TESTS_PASSED` |
 | **2026-12-29** | **Ko‘p xaritalar kutubxonasi (`saved_maps/`, `+ Yangi Xarita`, `Nom bilan saqlash`, `Tanlash`)** | Bir nechta xonani alohida saqlash va 1 bosishda almashtirish (`asosiy_xona` avto-migratsiyasi, alohida `waypoints`, `_list_maps_locked()` deadlock tuzatilishi); oflayn testlar **`21/21 ALL_TESTS_PASSED`** |
 | **2026-12-29** | **PWA (Android / iOS / PC) va planshetlar uchun `qalqon1` IP standarti** | [GitHub Pages portali](https://asil2004.github.io/pi4-delivery-robot/) va Pi 4 paneli uchun maxsus ikonkalar (`192`/`512`/maskable SVG+PNG), `manifest.webmanifest`, oflayn Service Worker va **"Ilovani o‘rnatish (PWA)"** tugmasi qo‘shildi; Android planshetlarda `.local` ishlamasligi sababli `10.240.78.199:8090` standart qilindi |
 | **2026-12-29** | **Doimiy GitHub Pages kirish portali (`docs/index.html`)** | [asil2004.github.io/pi4-delivery-robot](https://asil2004.github.io/pi4-delivery-robot/) orqali IP eslab qolmasdan 1 bosishda `pi4.local:8090`, Tailscale (`100.96.185.127:8090`) va saqlangan LAN IP (`?ip=...&go=1`) ga kirish imkoniyati; motor boshqaruvi xavfsiz shaxsiy tarmoqda qoladi |
@@ -73,7 +74,7 @@
 
 ## Tekshiruv va Test
 
-Barcha asosiy navigatsiya, SLAM, ko‘p xaritalar kutubxonasi, lokalizatsiya, xarita tozalash, GPIO motor himoyasi va ko‘rish mantiqlari motorlarsiz oflayn testlar bilan tekshiriladi (**`21/21 ALL_TESTS_PASSED`**):
+Barcha asosiy navigatsiya, SLAM (`60×60 m`), ko‘p xaritalar kutubxonasi, lokalizatsiya, xarita tozalash, GPIO motor himoyasi va ko‘rish mantiqlari motorlarsiz oflayn testlar bilan tekshiriladi (**`22/22 ALL_TESTS_PASSED`**):
 
 ```bash
 cd pi4_delivery_dashboard

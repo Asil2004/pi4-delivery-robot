@@ -21,9 +21,9 @@ try:
 except ImportError:          # pragma: no cover
     cv2 = None
 
-GRID_SIZE = 400
-RES = 0.05                 # 5 sm / katak -> 20 × 20 m xarita
-ORIGIN = GRID_SIZE // 2    # (200, 200) -> (0.0, 0.0) m
+GRID_SIZE = 1200
+RES = 0.05                 # 5 sm / katak -> 60 × 60 m xarita (-30..+30 m)
+ORIGIN = GRID_SIZE // 2    # (600, 600) -> (0.0, 0.0) m
 ROBOT_W = 0.50
 ROBOT_L = 0.50
 INFLATE_M = 0.38           # 50×50 sm robot diagonali yarim (0.354 m) + zaxira
@@ -59,6 +59,23 @@ def _world_to_cell(wx, wy):
 
 def _cell_to_world(c, r):
     return (c - ORIGIN) * RES, (ORIGIN - r) * RES
+
+
+def _fit_grid_array(arr, dtype=np.float32):
+    """Legacy (masalan 400×400) yoki kattaroq gridni markaz bo'yicha (GRID_SIZE, GRID_SIZE) ga moslashtiradi."""
+    a = np.asarray(arr, dtype=dtype)
+    if a.shape == (GRID_SIZE, GRID_SIZE):
+        return a
+    out = np.zeros((GRID_SIZE, GRID_SIZE), dtype=dtype)
+    sh, sw = a.shape[:2]
+    ch = min(sh, GRID_SIZE)
+    cw = min(sw, GRID_SIZE)
+    sr0 = (sh - ch) // 2
+    sc0 = (sw - cw) // 2
+    dr0 = (GRID_SIZE - ch) // 2
+    dc0 = (GRID_SIZE - cw) // 2
+    out[dr0:dr0 + ch, dc0:dc0 + cw] = a[sr0:sr0 + ch, sc0:sc0 + cw]
+    return out
 
 
 class SlamMapper:
@@ -485,9 +502,9 @@ class SlamMapper:
 
         self.stop_nav("Xarita almashtirildi")
         d = np.load(npz_p)
-        lo = d["log_odds_2d"].astype(np.float32)
-        o3 = d["obs_3d"].astype(np.float32) if "obs_3d" in d else np.zeros_like(lo)
-        h3 = d["height_3d"].astype(np.float32) if "height_3d" in d else np.zeros_like(lo)
+        lo = _fit_grid_array(d["log_odds_2d"], np.float32)
+        o3 = _fit_grid_array(d["obs_3d"], np.float32) if "obs_3d" in d else np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
+        h3 = _fit_grid_array(d["height_3d"], np.float32) if "height_3d" in d else np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
 
         wps = []
         next_num = 1
@@ -591,9 +608,9 @@ class SlamMapper:
         if self.map_path and os.path.exists(self.map_path):
             d = np.load(self.map_path)
             with self.lock:
-                self.log_odds_2d = d["log_odds_2d"].astype(np.float32)
-                self.obs_3d = d["obs_3d"].astype(np.float32) if "obs_3d" in d else np.zeros_like(self.log_odds_2d)
-                self.height_3d = d["height_3d"].astype(np.float32) if "height_3d" in d else np.zeros_like(self.log_odds_2d)
+                self.log_odds_2d = _fit_grid_array(d["log_odds_2d"], np.float32)
+                self.obs_3d = _fit_grid_array(d["obs_3d"], np.float32) if "obs_3d" in d else np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
+                self.height_3d = _fit_grid_array(d["height_3d"], np.float32) if "height_3d" in d else np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
                 self._score_dirty = True
                 self.has_map = bool(np.any(self.log_odds_2d > 0.5))
                 if self.has_map:
@@ -774,11 +791,35 @@ class SlamMapper:
     def _ensure_score_field(self):
         if self._score_dirty or self._score_field is None:
             occ = ((self.log_odds_2d > 0.60) | (self.obs_3d > 1.35)).astype(np.float32)
-            self._score_field = cv2.GaussianBlur(occ, (7, 7), 1.5)
-            self._sf_coarse = cv2.GaussianBlur(occ, (15, 15), 3.8)
+            sf = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
+            sfc = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
+            rs, cs = np.nonzero(occ > 0)
+            if rs.size > 0:
+                pad = 24
+                r0 = max(0, int(rs.min()) - pad)
+                r1 = min(GRID_SIZE, int(rs.max()) + pad + 1)
+                c0 = max(0, int(cs.min()) - pad)
+                c1 = min(GRID_SIZE, int(cs.max()) + pad + 1)
+                occ_roi = occ[r0:r1, c0:c1]
+                sf[r0:r1, c0:c1] = cv2.GaussianBlur(occ_roi, (7, 7), 1.5)
+                sfc[r0:r1, c0:c1] = cv2.GaussianBlur(occ_roi, (15, 15), 3.8)
+            self._score_field = sf
+            self._sf_coarse = sfc
             self._wall_hard = (self.log_odds_2d > 0.75).astype(np.float32)
+
             o3_bin = (self.obs_3d > 1.0).astype(np.float32)
-            self._sf_3d = cv2.GaussianBlur(o3_bin, (9, 9), 2.0) if np.any(o3_bin) else None
+            r3, c3 = np.nonzero(o3_bin > 0)
+            if r3.size > 0:
+                sf3 = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
+                pad3 = 16
+                r0 = max(0, int(r3.min()) - pad3)
+                r1 = min(GRID_SIZE, int(r3.max()) + pad3 + 1)
+                c0 = max(0, int(c3.min()) - pad3)
+                c1 = min(GRID_SIZE, int(c3.max()) + pad3 + 1)
+                sf3[r0:r1, c0:c1] = cv2.GaussianBlur(o3_bin[r0:r1, c0:c1], (9, 9), 2.0)
+                self._sf_3d = sf3
+            else:
+                self._sf_3d = None
             self._score_dirty = False
 
     def _eval_pose_q(self, rx, ry, px, py, th):
@@ -1081,12 +1122,19 @@ class SlamMapper:
         if hc.size == 0:
             return
 
-        free_mask = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.uint8)
+        c0 = max(0, min(rc, int(hc.min())) - 1)
+        c1 = min(GRID_SIZE, max(rc, int(hc.max())) + 2)
+        r0 = max(0, min(rr, int(hr.min())) - 1)
+        r1 = min(GRID_SIZE, max(rr, int(hr.max())) + 2)
+
+        free_mask = np.zeros((r1 - r0, c1 - c0), dtype=np.uint8)
+        rc_l, rr_l = rc - c0, rr - r0
         for c, r in zip(hc.tolist(), hr.tolist()):
-            cv2.line(free_mask, (rc, rr), (c, r), 1, 1)
+            cv2.line(free_mask, (rc_l, rr_l), (c - c0, r - r0), 1, 1)
         # Clear hit cells from free mask so hits get +L_OCC cleanly
-        free_mask[hr, hc] = 0
-        self.log_odds_2d[free_mask > 0] = np.maximum(L_MIN, self.log_odds_2d[free_mask > 0] + L_FREE)
+        free_mask[hr - r0, hc - c0] = 0
+        roi = self.log_odds_2d[r0:r1, c0:c1]
+        roi[free_mask > 0] = np.maximum(L_MIN, roi[free_mask > 0] + L_FREE)
         self.log_odds_2d[hr, hc] = np.minimum(L_MAX, self.log_odds_2d[hr, hc] + L_OCC)
         self._score_dirty = True
 
@@ -1386,7 +1434,7 @@ class SlamMapper:
         )
         found = False
         iters = 0
-        max_iter = 60000
+        max_iter = 180000
         while pq and iters < max_iter:
             iters += 1
             _, cur_g, cur = heapq.heappop(pq)
@@ -1821,6 +1869,7 @@ class SlamMapper:
                 "reloc_ms": self._last_reloc_ms,
                 "pose": {"x": round(self.px, 2), "y": round(self.py, 2), "deg": round(math.degrees(self.th), 1)},
                 "robot_size_cm": [int(ROBOT_W * 100), int(ROBOT_L * 100)],
+                "map_size_m": round(GRID_SIZE * RES, 1),
                 "inflate_m": INFLATE_M,
                 "scan_count": self.scan_count,
                 "match_ms": self.last_match_ms,
@@ -1864,17 +1913,32 @@ class SlamMapper:
             lrx = self._last_rx.copy()
             lry = self._last_ry.copy()
 
-        # Auto-fit view window while keeping clean square bounds (default 12x12 m)
+        # Smart centered viewport covering explored area, robot, and waypoints
+        max_half = GRID_SIZE * RES * 0.5
         explored = (lo < -0.40) | (lo > 0.65) | (o3 > 1.0)
         if np.any(explored):
             rs, cs = np.nonzero(explored)
             xs = (cs - ORIGIN) * RES
             ys = (ORIGIN - rs) * RES
-            half = max(5.5, float(max(np.abs(xs).max(), np.abs(ys).max())) + 1.0)
-            half = min(10.0, math.ceil(half * 2.0) / 2.0)
+            x_min, x_max = float(xs.min()), float(xs.max())
+            y_min, y_max = float(ys.min()), float(ys.max())
+            x_min, x_max = min(x_min, px), max(x_max, px)
+            y_min, y_max = min(y_min, py), max(y_max, py)
+            for w in wps:
+                wx_i, wy_i = float(w["x"]), float(w["y"])
+                x_min, x_max = min(x_min, wx_i), max(x_max, wx_i)
+                y_min, y_max = min(y_min, wy_i), max(y_max, wy_i)
+            cx = 0.5 * (x_min + x_max)
+            cy = 0.5 * (y_min + y_max)
+            half = max(5.5, max(x_max - x_min, y_max - y_min) * 0.5 + 1.2)
+            half = min(max_half, math.ceil(half * 2.0) / 2.0)
+            cx = _clamp(cx, -max_half + half, max_half - half)
+            cy = _clamp(cy, -max_half + half, max_half - half)
+            xmin, xmax = cx - half, cx + half
+            ymin, ymax = cy - half, cy + half
         else:
             half = 6.0
-        xmin, xmax, ymin, ymax = -half, half, -half, half
+            xmin, xmax, ymin, ymax = -half, half, -half, half
         with self.lock:
             self._view_bounds = (xmin, xmax, ymin, ymax)
 
@@ -1902,15 +1966,20 @@ class SlamMapper:
             iy = int(round((ymax - wy) / (ymax - ymin) * size))
             return ix, iy
 
-        # 1m metric grid lines
-        step = 1 if half <= 7.0 else 2
-        for g in range(-int(half), int(half) + 1, step):
-            x0, y0 = to_px(g, ymin)
-            x1, y1 = to_px(g, ymax)
+        # Adaptive metric grid lines (1m / 2m / 5m)
+        step = 1 if half <= 7.0 else (2 if half <= 15.0 else 5)
+        gx = math.ceil(xmin / step) * step
+        while gx <= xmax:
+            x0, y0 = to_px(gx, ymin)
+            x1, y1 = to_px(gx, ymax)
             cv2.line(img, (x0, y0), (x1, y1), (36, 44, 54), 1)
-            x0, y0 = to_px(xmin, g)
-            x1, y1 = to_px(xmax, g)
+            gx += step
+        gy = math.ceil(ymin / step) * step
+        while gy <= ymax:
+            x0, y0 = to_px(xmin, gy)
+            x1, y1 = to_px(xmax, gy)
             cv2.line(img, (x0, y0), (x1, y1), (36, 44, 54), 1)
+            gy += step
 
         # Trajectory trail
         if len(trail) >= 2:
