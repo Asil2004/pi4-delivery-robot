@@ -1180,6 +1180,151 @@ def test_dense3d_auto_scan_stops_cleanly():
     print("PASS: DenseCloudManager auto_scan clean abort & STOP safety")
 
 
+def _sim_room_scan(px, py, th, walls, n_rays=180):
+    """Ray-cast synthetic 2D wall segments [(x1, y1, x2, y2), ...] -> (angs, dists)."""
+    import math
+    angs = np.linspace(-math.pi, math.pi, n_rays, endpoint=False, dtype=np.float32)
+    dists = np.full(n_rays, 11.8, dtype=np.float32)
+    for i, a in enumerate(angs):
+        wa = th + float(a)
+        dx, dy = math.sin(wa), math.cos(wa)
+        best = 11.8
+        for x1, y1, x2, y2 in walls:
+            sx, sy = x2 - x1, y2 - y1
+            denom = dx * sy - dy * sx
+            if abs(denom) < 1e-8:
+                continue
+            qx, qy = x1 - px, y1 - py
+            t = (qx * sy - qy * sx) / denom
+            u = (qx * dy - qy * dx) / denom
+            if t > 0.05 and 0.0 <= u <= 1.0 and t < best:
+                best = t
+        dists[i] = best
+    return angs, dists
+
+
+def test_slam_fast_motion_and_corridor_no_slip():
+    import math
+    # Asymmetric 6x10 m rectangular room with doorway recess on right wall (mirrors user's real room)
+    walls = [
+        (-3.0, -5.0,  3.0, -5.0),
+        (-3.0,  5.0,  3.0,  5.0),
+        (-3.0, -5.0, -3.0,  5.0),
+        ( 3.0, -5.0,  3.0,  1.2),
+        ( 3.0,  1.2,  3.9,  1.2),
+        ( 3.9,  1.2,  3.9,  2.8),
+        ( 3.9,  2.8,  3.0,  2.8),
+        ( 3.0,  2.8,  3.0,  5.0),
+        ( 0.8, -1.8,  1.6, -1.8),  # internal pillar/table front
+        ( 0.8, -1.8,  0.8, -0.9),
+        ( 1.6, -1.8,  1.6, -0.9),
+        ( 0.8, -0.9,  1.6, -0.9),
+    ]
+    sm = SlamMapper()
+    sm.start_mapping()
+    # Bootstrap initial map cleanly from (0, 0, 0)
+    a0, d0 = _sim_room_scan(0.0, 0.0, 0.0, walls)
+    sm.update_scan(a0, d0, esp_moving=False, now=1.0)
+    for k in range(3):
+        sm.update_scan(a0, d0, esp_moving=False, now=1.1 + 0.1 * k)
+    sm.stop_mapping()
+    assert sm.mode == "localize" and sm.has_map
+
+    # 1. Fast straight driving: 0.45 m per scan x 6 scans (~4.5 m/s @ 10 Hz!)
+    t = 2.0
+    for step in range(1, 7):
+        tx, ty, tth = 0.0, 0.45 * step, 0.0
+        a, d = _sim_room_scan(tx, ty, tth, walls)
+        sm.update_scan(a, d, esp_moving=True, now=t)
+        t += 0.10
+        err_m = math.hypot(sm.px - tx, sm.py - ty)
+        err_deg = abs(math.degrees((sm.th - tth + math.pi) % (2 * math.pi) - math.pi))
+        assert err_m < 0.08 and err_deg < 3.0, f"Fast straight step {step} drifted: err={err_m:.3f}m / {err_deg:.1f}deg (q={sm.last_match_q})"
+        assert sm.last_match_q >= 0.28, f"Low q={sm.last_match_q} on fast straight step {step}"
+
+    # 2. Fast spin: 30 deg per scan x 4 scans
+    base_y = 0.45 * 6
+    for step in range(1, 5):
+        tx, ty, tth = 0.0, base_y, math.radians(30.0 * step)
+        a, d = _sim_room_scan(tx, ty, tth, walls)
+        sm.update_scan(a, d, esp_moving=True, now=t)
+        t += 0.10
+        err_m = math.hypot(sm.px - tx, sm.py - ty)
+        err_deg = abs(math.degrees((sm.th - tth + math.pi) % (2 * math.pi) - math.pi))
+        assert err_m < 0.08 and err_deg < 3.0, f"Fast turn step {step} drifted: err={err_m:.3f}m / {err_deg:.1f}deg (q={sm.last_match_q})"
+
+    # 3. Inject sudden 1.15 m corridor slip (screenshot #1 scenario)
+    with sm.lock:
+        sm.py = base_y - 1.15
+        sm._vx = sm._vy = sm._omega = 0.0
+    a, d = _sim_room_scan(0.0, base_y, math.radians(120.0), walls)
+    sm.update_scan(a, d, esp_moving=True, now=t)
+    t += 0.10
+    err_m = math.hypot(sm.px - 0.0, sm.py - base_y)
+    err_deg = abs(math.degrees((sm.th - math.radians(120.0) + math.pi) % (2 * math.pi) - math.pi))
+    assert err_m < 0.08 and err_deg < 3.0, f"Corridor 1.15m slip failed recovery: err={err_m:.3f}m / {err_deg:.1f}deg (q={sm.last_match_q}, conf={sm.last_conflict})"
+    assert sm.last_conflict < 0.10, f"Expected low conflict after snap-back, got {sm.last_conflict}"
+
+    # 4. Inject sudden 45 deg + 0.90 m spin+shift in mapping mode (screenshot #2 scenario)
+    sm.start_mapping()
+    before_occ = int(np.count_nonzero(sm.log_odds_2d > 0.75))
+    tx, ty, tth = 0.40, 1.50, math.radians(30.0)
+    with sm.lock:
+        sm.px = tx - 0.90
+        sm.py = ty
+        sm.th = tth - math.radians(45.0)
+        sm._vx = sm._vy = sm._omega = 0.0
+    a, d = _sim_room_scan(tx, ty, tth, walls)
+    sm.update_scan(a, d, esp_moving=True, esp_rotating=True, now=t)
+    err_m = math.hypot(sm.px - tx, sm.py - ty)
+    err_deg = abs(math.degrees((sm.th - tth + math.pi) % (2 * math.pi) - math.pi))
+    after_occ = int(np.count_nonzero(sm.log_odds_2d > 0.75))
+    assert err_m < 0.08 and err_deg < 3.0, f"45deg+0.90m mapping recovery failed: err={err_m:.3f}m / {err_deg:.1f}deg"
+    assert after_occ == before_occ, "Rotating/recovery scan must not write ghost walls!"
+    print(f"PASS: Fast-motion SLAM (0.45m/scan, 30deg/scan, 1.15m slip & 45deg+0.90m recovery, q={sm.last_match_q}, conf={sm.last_conflict}, ms={sm.last_match_ms})")
+
+
+def test_slam_mapping_auto_relocalize_on_lost_track():
+    import math
+    walls = [
+        (-2.5, -4.0,  2.5, -4.0),
+        (-2.5,  4.0,  2.5,  4.0),
+        (-2.5, -4.0, -2.5,  4.0),
+        ( 2.5, -4.0,  2.5,  0.5),
+        ( 2.5,  0.5,  3.5,  0.5),
+        ( 3.5,  0.5,  3.5,  2.0),
+        ( 3.5,  2.0,  2.5,  2.0),
+        ( 2.5,  2.0,  2.5,  4.0),
+        (-1.4,  2.4, -0.4,  2.4),  # asymmetric interior L-block (breaks 180° symmetry)
+        (-0.4,  2.4, -0.4,  3.3),
+    ]
+    sm = SlamMapper()
+    sm.start_mapping()
+    a0, d0 = _sim_room_scan(0.0, 0.0, 0.0, walls)
+    for k in range(6):
+        sm.update_scan(a0, d0, esp_moving=False, now=1.0 + 0.1 * k)
+    before_occ = int(np.count_nonzero(sm.log_odds_2d > 0.75))
+
+    # Totally mismatched scan (e.g., kidnapped to a different hallway) must trigger auto-relocalize
+    # without corrupting the map in mapping mode
+    angs_bad = np.linspace(-math.pi, math.pi, 180, endpoint=False, dtype=np.float32)
+    dists_bad = np.where(np.abs(angs_bad) < 1.2, 0.65, 9.5).astype(np.float32)
+    sm.update_scan(angs_bad, dists_bad, esp_moving=True, now=2.0)
+    sm.update_scan(angs_bad, dists_bad, esp_moving=True, now=2.1)
+    assert sm._need_global_reloc is True, f"Mapping mode must trigger auto-relocalize after lost track (q={sm.last_match_q}, conf={sm.last_conflict}, streak={sm._low_q_streak})!"
+    after_lost_occ = int(np.count_nonzero(sm.log_odds_2d > 0.75))
+    assert after_lost_occ == before_occ, "Lost-track scans must not corrupt map in mapping mode!"
+
+    true_x, true_y, true_th = -0.8, 1.4, math.radians(170.0)
+    a_far, d_far = _sim_room_scan(true_x, true_y, true_th, walls)
+    res = sm.relocalize(a_far, d_far)
+    err_m = math.hypot(sm.px - true_x, sm.py - true_y)
+    err_deg = abs(math.degrees((sm.th - true_th + math.pi) % (2 * math.pi) - math.pi))
+    assert sm.mode == "mapping", f"relocalize must preserve mapping mode, got {sm.mode}"
+    assert res["ok"] and err_m < 0.15 and err_deg < 5.0, f"Auto-reloc failed: err={err_m:.3f}m / {err_deg:.1f}deg res={res}"
+    print(f"PASS: Mapping auto-relocalize (mode={sm.mode}, err={err_m:.3f}m/{err_deg:.1f}deg, q={res['match_q']}, ms={res['ms']})")
+
+
 def test_system_monitor():
     mon = SystemMonitor(cache_s=0.1, throttle_s=1.0)
     s = mon.snapshot()
@@ -1213,5 +1358,7 @@ if __name__ == "__main__":
     test_dense3d_accumulate_voxel_and_floor_filter()
     test_dense3d_save_load_ply_and_webgl_payload()
     test_dense3d_auto_scan_stops_cleanly()
+    test_slam_fast_motion_and_corridor_no_slip()
+    test_slam_mapping_auto_relocalize_on_lost_track()
     test_system_monitor()
     print("ALL_TESTS_PASSED")

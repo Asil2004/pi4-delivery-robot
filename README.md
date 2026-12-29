@@ -10,7 +10,7 @@
 [![SLAM](https://img.shields.io/badge/SLAM-2D%20%2B%203D%20Isometric-10B981)](#asosiy-imkoniyatlar-va-amaliy-foyda)
 [![Reloc](https://img.shields.io/badge/Localization-360%C2%B0%20~209ms-6366F1)](#asosiy-imkoniyatlar-va-amaliy-foyda)
 [![Video](https://img.shields.io/badge/WebRTC-4K%20%2F%20QR-8B5CF6)](#asosiy-imkoniyatlar-va-amaliy-foyda)
-[![Tests](https://img.shields.io/badge/Tests-25%2F25%20Passing-22C55E)](pi4_delivery_dashboard/test_delivery_logic.py)
+[![Tests](https://img.shields.io/badge/Tests-27%2F27%20Passing-22C55E)](pi4_delivery_dashboard/test_delivery_logic.py)
 [![Portal](https://img.shields.io/badge/GitHub%20Pages-Kirish%20Portali-0EA5E9?logo=githubpages&logoColor=white)](https://asil2004.github.io/pi4-delivery-robot/)
 
 </div>
@@ -44,6 +44,7 @@
 
 | Sana | Yangilik / O‘zgarish | Amaliy Foyda va Natija |
 | :--- | :--- | :--- |
+| **2026-12-29** | **Tez harakatda SLAM siljishini tuzatish (`9.5 Hz`, 4-bosqichli `FAST_INT` matcher + bo‘shliq jarimasi + `mapping` avto-relokalizatsiya)** | Tezlik bashorati (`_vx, _vy, _omega`), `_free_deep` bo‘shliq-jarimali va devordan-kesib-o‘tish filtri, keng `±1.50 m / ±90°` Stage 4 tiklash, `mapping` rejimida ham avto-relokalizatsiya va `FAST_INT` ROI-kesh optimizatsiyasi qo‘shildi; Pi 4 tezligi **`142.8 ms → 30.1 ms`** (`4.7×` tezroq), jonli Stage 4 bilan **`326.4 ms → 54.5 ms`**, `0.45 m/skan` va `1.15 m` koridor siljishida **`0.5–2.8 sm / 0.0–0.1°`** aniqlik; **`27/27 ALL_TESTS_PASSED`** |
 | **2026-12-29** | **1-usul Zich Rangli 3D Bulut + WebGL 360° Ko‘ruvchi tizimga to‘liq qo‘shildi (`dense_3d.py`, `server.py`, `index.html`)** | `3D Bulut (360°)` tabi, `3D Kadr Olish`, `Avto 360° Scan`, `To'liq Xona Scan`, `Pol rangini qo'shish`, `Z` kesim, `LD19`/yo‘l qatlamlari va `.PLY` eksport jonli Pi 4 paneliga qo‘shildi; **`51 237` voksel** (`18` kadr, `7.11×7.32×1.89 m`) oldindan yuklandi, **`25/25 ALL_TESTS_PASSED`** |
 | **2026-12-29** | **3 ta realistik 3D/RGB xarita tizimi namunalari (`/api/depth/rgbd_bundle`, `build_3d_samples.py`)** | Jonli Pi 4 dan `8` ta sinxron kadr (`91 754` xom nuqta → `25 771` ta `2.5 sm` voksel, `q=0.65–0.68`) asosida: **(1)** Zich 3D `.ply` + 360° interaktiv ko‘ruvchi, **(2)** `1.5 sm/px` 2D ortofoto + Street-View `#1..#8`, **(3)** Nerfstudio/3DGS dataset (`det(R)=1.0000`, `RTX 2050 4GB` ga tayyor) yaratildi |
 | **2026-12-29** | **`100×100 m` SLAM (`±50 m`), LD19 `12 m` radius va HP60C Real RGB 2D/3D xarita** | Grid `2000×2000` (`10 000 m²`, `RAM 7.6%`), LD19 `max_range 6 m → 12 m` (to‘liq apparat radiusi), `color_bgr` + `has_color` bilan 2D/3D izometrik xaritaga HP60C real ranglari (`Reallik (HP60C RGB)` tugmasi); Pi 4 da `22/22 ALL_TESTS_PASSED`, `map.jpg` va `map3d.jpg` `200 OK` |
@@ -78,7 +79,7 @@
 
 ## Tekshiruv va Test
 
-Barcha asosiy navigatsiya, SLAM (`100×100 m`, `12 m` LD19, HP60C RGB), ko‘p xaritalar kutubxonasi, zich 3D bulut (`.PLY` + WebGL), lokalizatsiya, xarita tozalash, GPIO motor himoyasi va ko‘rish mantiqlari motorlarsiz oflayn testlar bilan tekshiriladi (**`25/25 ALL_TESTS_PASSED`**):
+Barcha asosiy navigatsiya, SLAM (`100×100 m`, `12 m` LD19, `9.5 Hz` `FAST_INT` tez harakat moslash, HP60C RGB), ko‘p xaritalar kutubxonasi, zich 3D bulut (`.PLY` + WebGL), lokalizatsiya, xarita tozalash, GPIO motor himoyasi va ko‘rish mantiqlari motorlarsiz oflayn testlar bilan tekshiriladi (**`27/27 ALL_TESTS_PASSED`**):
 
 ```bash
 cd pi4_delivery_dashboard

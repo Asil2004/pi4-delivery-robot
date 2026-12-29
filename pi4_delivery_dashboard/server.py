@@ -1955,7 +1955,7 @@ def main():
     cam = DepthCamera(args.depth_cam, DEPTH_PATH, width=args.depth_width, target_w=hp_grid, period=hp_period) if (use_hp60c and DepthCamera is not None) else None
     cam4k = RgbCamera(args.cam4k, preset=args.cam4k_preset, on_demand=args.cam4k_ondemand) if RgbCamera is not None else None
     floor_vis = FloorVision(cam, None, FLOOR_VISION_CFG_PATH, fps=hp_vis_fps) if (use_hp60c and FloorVision is not None) else None
-    slam = SlamMapper(lidar, cam, esp, map_path=SLAM_MAP_PATH, wp_path=SLAM_WP_PATH, hz=4.5) if (SlamMapper is not None and lidar is not None) else None
+    slam = SlamMapper(lidar, cam, esp, map_path=SLAM_MAP_PATH, wp_path=SLAM_WP_PATH, hz=9.5) if (SlamMapper is not None and lidar is not None) else None
     dense3d = DenseCloudManager(cam=cam, lidar=lidar, slam=slam, esp=esp, poller=None, sys_mon=sys_mon, save_path=DENSE3D_PATH) if DenseCloudManager is not None else None
     station_store = StationStore(STATIONS_PATH) if StationStore is not None else None
     nav = DeliveryNavigator(station_store, DELIVERY_CFG_PATH) if (station_store is not None and DeliveryNavigator is not None) else None

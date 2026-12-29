@@ -88,7 +88,7 @@ def _fit_grid_array(arr, dtype=np.float32):
 class SlamMapper:
     """Thread-safe 2D LD19 + 3D HP60C Occupancy Grid SLAM + A* Waypoint Navigator."""
 
-    def __init__(self, lidar=None, depth_cam=None, esp=None, map_path=None, wp_path=None, maps_dir=None, hz=4.5):
+    def __init__(self, lidar=None, depth_cam=None, esp=None, map_path=None, wp_path=None, maps_dir=None, hz=9.5):
         self.lidar = lidar
         self.depth_cam = depth_cam
         self.esp = esp
@@ -116,8 +116,16 @@ class SlamMapper:
         self._dyn_until = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float64)
         self._score_field = None
         self._sf_coarse = None
+        self._sf_wide = None
+        self._sf_net = None
+        self._sf_c_net = None
+        self._sf_w_net = None
+        self._free_deep = None
         self._sf_3d = None
         self._wall_hard = None
+        self._peak_f = 0.20
+        self._peak_c = 0.20
+        self._peak_w = 0.20
         self._sf_dirty_bbox = None
         self._sf3_dirty_bbox = None
         self._score_dirty = True
@@ -147,6 +155,11 @@ class SlamMapper:
         self.scan_count = 0
         self.last_match_ms = 0.0
         self.last_match_q = 1.0
+        self.last_conflict = 0.0
+        self._vx = 0.0
+        self._vy = 0.0
+        self._omega = 0.0
+        self._last_pose_t = None
         self._kf_pose = None
         self._still_scans = 0
         self._still_since = time.time()
@@ -254,7 +267,7 @@ class SlamMapper:
                                         self.last_hp_seq = hseq
                                         hp_pts = pts
                         with self.lock:
-                            need_reloc = (mode == "localize" and self.has_map and self._need_global_reloc)
+                            need_reloc = (mode in ("localize", "mapping") and self.has_map and self._need_global_reloc)
                         if need_reloc and angs.size >= 16:
                             self.relocalize(angs, dists, hp_pts_3d=hp_pts)
                         else:
@@ -291,8 +304,16 @@ class SlamMapper:
             self._dyn_until.fill(0.0)
             self._score_field = None
             self._sf_coarse = None
+            self._sf_wide = None
+            self._sf_net = None
+            self._sf_c_net = None
+            self._sf_w_net = None
+            self._free_deep = None
             self._sf_3d = None
             self._wall_hard = None
+            self._peak_f = 0.20
+            self._peak_c = 0.20
+            self._peak_w = 0.20
             self._sf_dirty_bbox = None
             self._sf3_dirty_bbox = None
             self._score_dirty = True
@@ -310,6 +331,11 @@ class SlamMapper:
             self.trail.clear()
             self.scan_count = 0
             self.last_match_q = 1.0
+            self.last_conflict = 0.0
+            self._vx = 0.0
+            self._vy = 0.0
+            self._omega = 0.0
+            self._last_pose_t = None
             self._kf_pose = None
             self._still_scans = 0
             self._still_since = time.time()
@@ -577,6 +603,11 @@ class SlamMapper:
             self._need_global_reloc = self.has_map
             self._low_q_streak = 0
             self._still_scans = 0
+            self.last_conflict = 0.0
+            self._vx = 0.0
+            self._vy = 0.0
+            self._omega = 0.0
+            self._last_pose_t = None
             self.waypoints = wps
             self._next_wp_num = next_num
             self.px, self.py, self.th = pose
@@ -668,6 +699,11 @@ class SlamMapper:
                     self._need_global_reloc = True
                 self._still_scans = 0
                 self._low_q_streak = 0
+                self.last_conflict = 0.0
+                self._vx = 0.0
+                self._vy = 0.0
+                self._omega = 0.0
+                self._last_pose_t = None
                 self._map_seq += 1
                 self._cache_seq = -1
                 self._cache_3d_seq = -1
@@ -851,26 +887,53 @@ class SlamMapper:
         if self._score_field is None:
             self._score_field = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
             self._sf_coarse = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
+            self._sf_wide = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
+            self._sf_net = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
+            self._sf_c_net = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
+            self._sf_w_net = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
+            self._free_deep = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
             self._wall_hard = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
             self._sf_dirty_bbox = None
         if self._sf_dirty_bbox is not None:
             pr0, pr1, pc0, pc1 = self._sf_dirty_bbox
             self._score_field[pr0:pr1, pc0:pc1] = 0.0
             self._sf_coarse[pr0:pr1, pc0:pc1] = 0.0
+            self._sf_wide[pr0:pr1, pc0:pc1] = 0.0
+            self._sf_net[pr0:pr1, pc0:pc1] = 0.0
+            self._sf_c_net[pr0:pr1, pc0:pc1] = 0.0
+            self._sf_w_net[pr0:pr1, pc0:pc1] = 0.0
+            self._free_deep[pr0:pr1, pc0:pc1] = 0.0
             self._wall_hard[pr0:pr1, pc0:pc1] = 0.0
             self._sf_dirty_bbox = None
 
         occ = ((self.log_odds_2d > 0.60) | (self.obs_3d > 1.35))
         rs, cs = np.nonzero(occ)
+        self._peak_f = 0.20
+        self._peak_c = 0.20
+        self._peak_w = 0.20
         if rs.size > 0:
-            pad = 24
+            pad = 36
             r0 = max(0, int(rs.min()) - pad)
             r1 = min(GRID_SIZE, int(rs.max()) + pad + 1)
             c0 = max(0, int(cs.min()) - pad)
             c1 = min(GRID_SIZE, int(cs.max()) + pad + 1)
             occ_roi = occ[r0:r1, c0:c1].astype(np.float32)
-            self._score_field[r0:r1, c0:c1] = cv2.GaussianBlur(occ_roi, (7, 7), 1.5)
-            self._sf_coarse[r0:r1, c0:c1] = cv2.GaussianBlur(occ_roi, (15, 15), 3.8)
+            sf_roi = cv2.GaussianBlur(occ_roi, (7, 7), 1.5)
+            sfc_roi = cv2.GaussianBlur(occ_roi, (15, 15), 3.8)
+            sfw_roi = cv2.GaussianBlur(occ_roi, (25, 25), 6.5)
+            free_raw = (self.log_odds_2d[r0:r1, c0:c1] < -0.50).astype(np.uint8)
+            free_closed = cv2.morphologyEx(free_raw, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+            fd_roi = cv2.erode(free_closed, np.ones((5, 5), np.uint8)).astype(np.float32)
+            self._peak_f = max(0.20, float(sf_roi.max()))
+            self._peak_c = max(0.20, float(sfc_roi.max()))
+            self._peak_w = max(0.20, float(sfw_roi.max()))
+            self._score_field[r0:r1, c0:c1] = sf_roi
+            self._sf_coarse[r0:r1, c0:c1] = sfc_roi
+            self._sf_wide[r0:r1, c0:c1] = sfw_roi
+            self._free_deep[r0:r1, c0:c1] = fd_roi
+            self._sf_net[r0:r1, c0:c1] = sf_roi - (0.55 * self._peak_f) * fd_roi
+            self._sf_c_net[r0:r1, c0:c1] = sfc_roi - (0.50 * self._peak_c) * fd_roi
+            self._sf_w_net[r0:r1, c0:c1] = sfw_roi - (0.65 * self._peak_w) * fd_roi
             self._wall_hard[r0:r1, c0:c1] = (self.log_odds_2d[r0:r1, c0:c1] > 0.75).astype(np.float32)
             self._sf_dirty_bbox = (r0, r1, c0, c1)
 
@@ -894,22 +957,42 @@ class SlamMapper:
             self._sf3_dirty_bbox = None
         self._score_dirty = False
 
-    def _eval_pose_q(self, rx, ry, px, py, th):
+    def _eval_pose_metrics(self, rx, ry, px, py, th):
         self._ensure_score_field()
         sf = self._score_field
+        fd = self._free_deep
+        wh = self._wall_hard
         k = len(rx)
         if k < 12:
-            return 0.0
+            return 0.0, 0.0, 0.0
         if k > 96:
             idx = np.linspace(0, k - 1, 96, dtype=np.int32)
             rx, ry = rx[idx], ry[idx]
-        peak = max(0.20, float(sf.max()))
+        peak = self._peak_f
         ct, st = math.cos(th), math.sin(th)
         wx = px + rx * ct + ry * st
         wy = py - rx * st + ry * ct
         col = np.clip(np.rint(ORIGIN + wx / RES).astype(np.int32), 0, GRID_SIZE - 1)
         row = np.clip(np.rint(ORIGIN - wy / RES).astype(np.int32), 0, GRID_SIZE - 1)
-        return float(sf[row, col].sum()) / max(1e-6, len(rx) * peak)
+        hit_sc = float(sf[row, col].sum())
+        q = hit_sc / max(1e-6, len(rx) * peak)
+        free_hits = float(fd[row, col].sum())
+        conflict = free_hits / max(1.0, float(len(rx)))
+        wall_cross = 0.0
+        d = np.hypot(rx, ry)
+        mid_m = d >= 0.70
+        if np.any(mid_m):
+            mx = 0.5 * rx[mid_m]
+            my = 0.5 * ry[mid_m]
+            mc = np.clip(np.rint(ORIGIN + (px + mx * ct + my * st) / RES).astype(np.int32), 0, GRID_SIZE - 1)
+            mr = np.clip(np.rint(ORIGIN - (py - mx * st + my * ct) / RES).astype(np.int32), 0, GRID_SIZE - 1)
+            wall_cross = float(wh[mr, mc].sum())
+        net_sc = hit_sc - 0.55 * peak * free_hits - 0.90 * peak * wall_cross
+        return q, conflict, net_sc
+
+    def _eval_pose_q(self, rx, ry, px, py, th):
+        q, _, _ = self._eval_pose_metrics(rx, ry, px, py, th)
+        return q
 
     def relocalize(self, angles_rad=None, dists_m=None, hp_pts_3d=None):
         """360° Global Localization (LD19 2D + HP60C 3D balandlik ajratish)."""
@@ -941,6 +1024,8 @@ class SlamMapper:
             sf_coarse = self._sf_coarse.copy()
             sf_sharp = self._score_field.copy()
             wall_hard = self._wall_hard.copy()
+            peak_c = self._peak_c
+            peak_f = self._peak_f
             sf_3d = self._sf_3d.copy() if self._sf_3d is not None else None
             h3_map = self.height_3d.copy()
 
@@ -951,6 +1036,9 @@ class SlamMapper:
             free_m = np.zeros_like(lo, dtype=np.uint8)
             if occ_ys.size > 0:
                 free_m[occ_ys.min():occ_ys.max() + 1, occ_xs.min():occ_xs.max() + 1] = 1
+        else:
+            # Close 1-px gaps between sparse LD19 ray lines so far room corners remain valid candidates
+            free_m = cv2.morphologyEx(free_m, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
         k_er = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
         free_e = cv2.erode(free_m, k_er)
         if int(np.count_nonzero(free_e)) < 12:
@@ -979,7 +1067,6 @@ class SlamMapper:
         mid_mask = d_c >= 0.70
         mx_c = (0.5 * rx_c[mid_mask]) if np.any(mid_mask) else np.empty(0, dtype=np.float32)
         my_c = (0.5 * ry_c[mid_mask]) if np.any(mid_mask) else np.empty(0, dtype=np.float32)
-        peak_c = max(0.20, float(sf_coarse.max()))
 
         raw_cands = []
         for deg in range(0, 360, 10):
@@ -1021,7 +1108,6 @@ class SlamMapper:
         mf_mask = d_f >= 0.70
         mx_f = (0.5 * rx_f[mf_mask]) if np.any(mf_mask) else np.empty(0, dtype=np.float32)
         my_f = (0.5 * ry_f[mf_mask]) if np.any(mf_mask) else np.empty(0, dtype=np.float32)
-        peak_f = max(0.20, float(sf_sharp.max()))
         norm_f = max(1e-6, len(rx_f) * peak_f)
 
         hp_use = None
@@ -1094,13 +1180,19 @@ class SlamMapper:
         with self.lock:
             self.px, self.py, self.th = bx, by, bth
             self.last_match_q = round(bq, 3)
+            self.last_conflict = 0.0
+            self._vx = 0.0
+            self._vy = 0.0
+            self._omega = 0.0
+            self._last_pose_t = time.time()
             self.localized = bool(bq >= 0.28)
             self._need_global_reloc = False
             self._low_q_streak = 0
             self._still_scans = 0
             self._last_rx = rx_all
             self._last_ry = ry_all
-            self.trail.clear()
+            if self.mode != "mapping":
+                self.trail.clear()
             self.trail.append((self.px, self.py))
             self._last_reloc_ms = ms
             self._map_seq += 1
@@ -1113,67 +1205,209 @@ class SlamMapper:
                 pass
         return {"ok": loc_ok, "pose": pose_out, "match_q": round(bq, 3), "ms": ms}
 
-    def _match_pose(self, rx, ry):
-        """2-bosqichli vektorlashgan scan-to-map qidiruv (qo'pol + aniq + qayta qulflash)."""
+    def _match_pose(self, rx, ry, esp_moving=True, dt=0.11):
+        """4-bosqichli FAST_INT tezlik-bashoratli + bo'shliq-jarimali scan-to-map qidiruv."""
         self._ensure_score_field()
-        sf = self._score_field
+        sf_net = self._sf_net
+        sf_c_net = self._sf_c_net
+        sf_w_net = self._sf_w_net
+        wh = self._wall_hard
         k = len(rx)
         if k < 12:
-            return self.px, self.py, self.th, 0.0
-        if k > 96:
-            idx = np.linspace(0, k - 1, 96, dtype=np.int32)
-            rx, ry = rx[idx], ry[idx]
-        peak = max(0.20, float(sf.max()))
-        norm_div = max(1e-6, len(rx) * peak)
+            return self.px, self.py, self.th, 0.0, 0.0
+        if k > 64:
+            idx_f = np.linspace(0, k - 1, 64, dtype=np.int32)
+            rx_f, ry_f = rx[idx_f], ry[idx_f]
+        else:
+            rx_f, ry_f = rx, ry
+        if len(rx_f) > 32:
+            idx_c = np.linspace(0, len(rx_f) - 1, 32, dtype=np.int32)
+            rx_c, ry_c = rx_f[idx_c], ry_f[idx_c]
+        else:
+            rx_c, ry_c = rx_f, ry_f
+        if len(rx_c) > 24:
+            idx_w = np.linspace(0, len(rx_c) - 1, 24, dtype=np.int32)
+            rx_w, ry_w = rx_c[idx_w], ry_c[idx_w]
+        else:
+            rx_w, ry_w = rx_c, ry_c
 
-        def search(c_px, c_py, c_th, ang_offs_deg, xy_offs):
-            best_sc = -1.0
+        inv_res = 1.0 / RES
+        rx_f_c = (rx_f * inv_res).astype(np.float32)
+        ry_f_c = (ry_f * inv_res).astype(np.float32)
+        rx_c_c = (rx_c * inv_res).astype(np.float32)
+        ry_c_c = (ry_c * inv_res).astype(np.float32)
+        rx_w_c = (rx_w * inv_res).astype(np.float32)
+        ry_w_c = (ry_w * inv_res).astype(np.float32)
+
+        d_f = np.hypot(rx_f, ry_f)
+        mf_mask = d_f >= 0.70
+        mx_f = (0.5 * rx_f[mf_mask]) if np.any(mf_mask) else np.empty(0, dtype=np.float32)
+        my_f = (0.5 * ry_f[mf_mask]) if np.any(mf_mask) else np.empty(0, dtype=np.float32)
+        mx_f_c = (mx_f * inv_res).astype(np.float32)
+        my_f_c = (my_f * inv_res).astype(np.float32)
+
+        peak_f = self._peak_f
+
+        def _search_int(field, pts_x_c, pts_y_c, c_px, c_py, c_th, ang_offs_deg, cell_offs,
+                        wall_w=0.0, m_x_c=None, m_y_c=None, pk=1.0, top_k=1):
+            gx, gy = np.meshgrid(cell_offs, cell_offs)
+            dc = gx.ravel()[:, None]
+            dr = (-gy.ravel())[:, None]
+            n_xy = dc.shape[0]
+            bc = ORIGIN + c_px * inv_res
+            br = ORIGIN - c_py * inv_res
+            best_sc = -1e18
             best_pose = (c_px, c_py, c_th)
+            cands = [] if top_k > 1 else None
+            use_mid = (wall_w > 0.0 and m_x_c is not None and m_x_c.size > 0)
+            w_scale = wall_w * pk
+            for ad in ang_offs_deg:
+                th = _wrap_angle(c_th + math.radians(float(ad)))
+                ct, st = math.cos(th), math.sin(th)
+                rc_b = np.rint(bc + pts_x_c * ct + pts_y_c * st).astype(np.int32)[None, :]
+                rr_b = np.rint(br - (-pts_x_c * st + pts_y_c * ct)).astype(np.int32)[None, :]
+                col = np.clip(rc_b + dc, 0, GRID_SIZE - 1)
+                row = np.clip(rr_b + dr, 0, GRID_SIZE - 1)
+                scores = field[row, col].sum(axis=1)
+                if use_mid:
+                    mrc_b = np.rint(bc + m_x_c * ct + m_y_c * st).astype(np.int32)[None, :]
+                    mrr_b = np.rint(br - (-m_x_c * st + m_y_c * ct)).astype(np.int32)[None, :]
+                    mc = np.clip(mrc_b + dc, 0, GRID_SIZE - 1)
+                    mr = np.clip(mrr_b + dr, 0, GRID_SIZE - 1)
+                    scores = scores - w_scale * wh[mr, mc].sum(axis=1)
+                if top_k > 1:
+                    tn = min(2, n_xy)
+                    tidx = np.argpartition(scores, -tn)[-tn:]
+                    for bi in tidx:
+                        cands.append((
+                            float(scores[bi]),
+                            c_px + float(dc[bi, 0]) * RES,
+                            c_py - float(dr[bi, 0]) * RES,
+                            th,
+                        ))
+                else:
+                    bi = int(np.argmax(scores))
+                    sc = float(scores[bi])
+                    if sc > best_sc:
+                        best_sc = sc
+                        best_pose = (c_px + float(dc[bi, 0]) * RES, c_py - float(dr[bi, 0]) * RES, th)
+            if top_k > 1:
+                cands.sort(key=lambda t: t[0], reverse=True)
+                chosen = []
+                for sc, cx, cy, cth in cands:
+                    if all(math.hypot(cx - ex, cy - ey) >= 0.25 or abs(math.degrees(_wrap_angle(cth - eth))) >= 12.0
+                           for _, ex, ey, eth in chosen):
+                        chosen.append((sc, cx, cy, cth))
+                        if len(chosen) >= top_k:
+                            break
+                return chosen
+            return best_pose[0], best_pose[1], best_pose[2], best_sc
+
+        def _search_subcell(c_px, c_py, c_th):
+            xy_offs = np.linspace(-0.04, 0.04, 5, dtype=np.float32)
             gx, gy = np.meshgrid(xy_offs, xy_offs)
             dx = gx.ravel()[:, None]
             dy = gy.ravel()[:, None]
-            for ad in ang_offs_deg:
-                th = c_th + math.radians(float(ad))
+            best_sc = -1e18
+            best_pose = (c_px, c_py, c_th)
+            use_mid = mx_f.size > 0
+            w_scale = 0.90 * peak_f
+            for ad in (-2.0, -1.0, 0.0, 1.0, 2.0):
+                th = _wrap_angle(c_th + math.radians(ad))
                 ct, st = math.cos(th), math.sin(th)
-                wx = (c_px + rx * ct + ry * st)[None, :] + dx
-                wy = (c_py - rx * st + ry * ct)[None, :] + dy
-                col = np.clip(np.rint(ORIGIN + wx / RES).astype(np.int32), 0, GRID_SIZE - 1)
-                row = np.clip(np.rint(ORIGIN - wy / RES).astype(np.int32), 0, GRID_SIZE - 1)
-                scores = sf[row, col].sum(axis=1)
+                wx = (c_px + rx_f * ct + ry_f * st)[None, :] + dx
+                wy = (c_py - rx_f * st + ry_f * ct)[None, :] + dy
+                col = np.clip(np.rint(ORIGIN + wx * inv_res).astype(np.int32), 0, GRID_SIZE - 1)
+                row = np.clip(np.rint(ORIGIN - wy * inv_res).astype(np.int32), 0, GRID_SIZE - 1)
+                scores = sf_net[row, col].sum(axis=1)
+                if use_mid:
+                    mwx = (c_px + mx_f * ct + my_f * st)[None, :] + dx
+                    mwy = (c_py - mx_f * st + my_f * ct)[None, :] + dy
+                    mc = np.clip(np.rint(ORIGIN + mwx * inv_res).astype(np.int32), 0, GRID_SIZE - 1)
+                    mr = np.clip(np.rint(ORIGIN - mwy * inv_res).astype(np.int32), 0, GRID_SIZE - 1)
+                    scores = scores - w_scale * wh[mr, mc].sum(axis=1)
                 bi = int(np.argmax(scores))
                 sc = float(scores[bi])
                 if sc > best_sc:
                     best_sc = sc
-                    best_pose = (c_px + float(dx[bi, 0]), c_py + float(dy[bi, 0]), _wrap_angle(th))
+                    best_pose = (c_px + float(dx[bi, 0]), c_py + float(dy[bi, 0]), th)
             return best_pose[0], best_pose[1], best_pose[2], best_sc
 
+        def _refine_cands(cands):
+            m_ang = np.linspace(-6.0, 6.0, 7)
+            m_offs = np.array([-2, -1, 0, 1, 2], dtype=np.int32)
+            best_m_sc = -1e18
+            best_m = None
+            for _, cx, cy, cth in cands:
+                mx, my, mth, msc = _search_int(
+                    sf_net, rx_f_c, ry_f_c, cx, cy, cth, m_ang, m_offs,
+                    wall_w=0.90, m_x_c=mx_f_c, m_y_c=my_f_c, pk=peak_f, top_k=1,
+                )
+                if msc > best_m_sc:
+                    best_m_sc = msc
+                    best_m = (mx, my, mth)
+            if best_m is None:
+                return None
+            fx, fy, fth, _ = _search_subcell(best_m[0], best_m[1], best_m[2])
+            fq, fconf, fnet = self._eval_pose_metrics(rx_f, ry_f, fx, fy, fth)
+            return fx, fy, fth, fq, fconf, fnet
+
         base_px, base_py, base_th = self.px, self.py, self.th
-        _, _, _, base_sc = search(base_px, base_py, base_th, (0.0,), (0.0,))
-        base_q = base_sc / norm_div
+        base_q, base_conf, base_net = self._eval_pose_metrics(rx_f, ry_f, base_px, base_py, base_th)
 
-        # Coarse search (-30..+30 deg @ 3 deg, -0.24..+0.24 m @ 0.12 m)
-        c_ang = np.linspace(-30.0, 30.0, 21)
-        c_xy = np.linspace(-0.24, 0.24, 5)
-        bp_x, bp_y, bp_th, _ = search(base_px, base_py, base_th, c_ang, c_xy)
-        # Fine search (-4..+4 deg @ 1 deg, -0.06..+0.06 m @ 0.03 m)
-        f_ang = np.linspace(-4.0, 4.0, 9)
-        f_xy = np.linspace(-0.06, 0.06, 5)
-        fp_x, fp_y, fp_th, f_sc = search(bp_x, bp_y, bp_th, f_ang, f_xy)
-        q = f_sc / norm_div
+        dt_c = _clamp(dt, 0.02, 0.35)
+        pred_x = base_px + self._vx * dt_c
+        pred_y = base_py + self._vy * dt_c
+        pred_th = _wrap_angle(base_th + self._omega * dt_c)
+        fast = esp_moving or (math.hypot(self._vx, self._vy) > 0.15) or (abs(self._omega) > 0.25)
 
-        # Wider re-lock search if quality is weak
-        if q < 0.28:
-            w_ang = np.linspace(-60.0, 60.0, 25)
-            w_xy = np.linspace(-0.30, 0.30, 5)
-            wp_x, wp_y, wp_th, _ = search(base_px, base_py, base_th, w_ang, w_xy)
-            wf_x, wf_y, wf_th, wf_sc = search(wp_x, wp_y, wp_th, f_ang, f_xy)
-            if wf_sc > f_sc:
-                fp_x, fp_y, fp_th, f_sc = wf_x, wf_y, wf_th, wf_sc
-                q = f_sc / norm_div
+        # Stage 1: broad adaptive FAST_INT coarse search around velocity-predicted pose
+        if fast:
+            c_offs = np.array([-12, -9, -6, -3, 0, 3, 6, 9, 12], dtype=np.int32)
+            c_ang = np.linspace(-36.0, 36.0, 15)
+        else:
+            c_offs = np.array([-4, -2, 0, 2, 4], dtype=np.int32)
+            c_ang = np.linspace(-20.0, 20.0, 9)
 
-        if f_sc > base_sc * 1.04 + 0.25:
-            return fp_x, fp_y, fp_th, q
-        return base_px, base_py, base_th, base_q
+        coarse_cands = _search_int(
+            sf_c_net, rx_c_c, ry_c_c, pred_x, pred_y, pred_th, c_ang, c_offs, top_k=2,
+        )
+        # Also check compact window around base pose so sudden braking never overshoots
+        if math.hypot(pred_x - base_px, pred_y - base_py) >= 0.12 or abs(math.degrees(_wrap_angle(pred_th - base_th))) >= 6.0:
+            b_cands = _search_int(
+                sf_c_net, rx_c_c, ry_c_c, base_px, base_py, base_th,
+                np.linspace(-16.0, 16.0, 7), np.array([-4, -2, 0, 2, 4], dtype=np.int32), top_k=2,
+            )
+            for sc, cx, cy, cth in b_cands:
+                if all(math.hypot(cx - ex, cy - ey) >= 0.25 or abs(math.degrees(_wrap_angle(cth - eth))) >= 12.0
+                       for _, ex, ey, eth in coarse_cands):
+                    coarse_cands.append((sc, cx, cy, cth))
+            coarse_cands.sort(key=lambda t: t[0], reverse=True)
+            coarse_cands = coarse_cands[:2]
+
+        # Stage 2 & 3: medium (Top-2) -> sub-cell fine (best 1)
+        best_res = (base_px, base_py, base_th, base_q, base_conf, base_net)
+        r1 = _refine_cands(coarse_cands)
+        if r1 is not None and r1[5] > best_res[5]:
+            best_res = r1
+        fp_x, fp_y, fp_th, q, conf, net_sc = best_res
+
+        # Stage 4: instant wide recovery (±1.50 m / ±90 deg, 24 rays on pre-combined _sf_w_net)
+        if q < 0.30 or conf >= 0.20:
+            e_offs = np.arange(-30, 31, 6, dtype=np.int32)
+            e_ang = np.linspace(-90.0, 90.0, 21)
+            wide_cands = _search_int(
+                sf_w_net, rx_w_c, ry_w_c, base_px, base_py, base_th, e_ang, e_offs, top_k=2,
+            )
+            rw = _refine_cands(wide_cands)
+            if rw is not None and rw[5] > net_sc:
+                fp_x, fp_y, fp_th, q, conf, net_sc = rw
+
+        # Anti-jitter margin against base pose
+        margin = 0.08 if (esp_moving or base_conf >= 0.15) else (max(0.0, base_net) * 0.02 + 0.20)
+        if net_sc > base_net + margin:
+            return fp_x, fp_y, fp_th, q, conf
+        return base_px, base_py, base_th, base_q, base_conf
 
     def _integrate_2d(self, px, py, th, rx, ry):
         rc, rr = _world_to_cell(px, py)
@@ -1314,40 +1548,65 @@ class SlamMapper:
                 self._kf_pose = (0.0, 0.0, 0.0)
                 self._still_scans = 1
                 self.last_match_q = 1.0
+                self.last_conflict = 0.0
+                self._vx = self._vy = self._omega = 0.0
+                self._last_pose_t = ts
                 self.trail.append((0.0, 0.0))
                 self.scan_count += 1
                 self._map_seq += 1
                 self.last_match_ms = round((time.perf_counter() - t0) * 1000.0, 1)
                 return True
 
+            dt = (ts - self._last_pose_t) if self._last_pose_t is not None else 0.11
+            dt_c = _clamp(dt, 0.03, 0.35)
             q = self.last_match_q
-            if esp_moving or self._still_scans < 3:
-                nx, ny, nth, q = self._match_pose(rx, ry)
-                if q >= 0.24:
-                    self.px, self.py, self.th = nx, ny, nth
-                    self.localized = True
-                    self._low_q_streak = 0
-                elif self.mode == "localize" and esp_moving:
-                    self._low_q_streak += 1
-                    if self._low_q_streak >= 3:
-                        self._need_global_reloc = True
-                self.last_match_q = round(q, 3)
-                if esp_moving:
-                    self._still_scans = 0
-                elif self.mode == "localize":
-                    self._still_scans += 1
-            elif self.mode == "localize" and (ts - self._last_check_t) >= 1.5:
+            conf = self.last_conflict
+
+            need_match = esp_moving or self._still_scans < 4
+            if not need_match and (ts - self._last_check_t) >= 0.60:
                 self._last_check_t = ts
-                q_chk = self._eval_pose_q(rx, ry, self.px, self.py, self.th)
+                q_chk, conf_chk, _ = self._eval_pose_metrics(rx, ry, self.px, self.py, self.th)
                 self.last_match_q = round(q_chk, 3)
-                q = q_chk
-                if q_chk < 0.26:
-                    self._low_q_streak += 1
-                    if self._low_q_streak >= 2:
-                        self._need_global_reloc = True
+                self.last_conflict = round(conf_chk, 3)
+                q, conf = q_chk, conf_chk
+                if q_chk < 0.35 or conf_chk >= 0.18:
+                    need_match = True
                 else:
                     self._low_q_streak = 0
                     self.localized = True
+
+            if need_match:
+                prev_x, prev_y, prev_th = self.px, self.py, self.th
+                nx, ny, nth, q, conf = self._match_pose(rx, ry, esp_moving=esp_moving, dt=dt_c)
+                if q >= 0.24 and conf < 0.28:
+                    self.px, self.py, self.th = nx, ny, nth
+                    self.localized = True
+                    self._low_q_streak = 0
+                    if esp_moving:
+                        ivx = _clamp((nx - prev_x) / dt_c, -2.2, 2.2)
+                        ivy = _clamp((ny - prev_y) / dt_c, -2.2, 2.2)
+                        iom = _clamp(_wrap_angle(nth - prev_th) / dt_c, -4.0, 4.0)
+                        self._vx = 0.55 * self._vx + 0.45 * ivx
+                        self._vy = 0.55 * self._vy + 0.45 * ivy
+                        self._omega = 0.55 * self._omega + 0.45 * iom
+                    else:
+                        self._vx *= 0.25
+                        self._vy *= 0.25
+                        self._omega *= 0.25
+                elif self.scan_count >= 5:
+                    self._low_q_streak += 1
+                    self._vx *= 0.4
+                    self._vy *= 0.4
+                    self._omega *= 0.4
+                    if self._low_q_streak >= 2:
+                        self._need_global_reloc = True
+                self.last_match_q = round(q, 3)
+                self.last_conflict = round(conf, 3)
+                self._last_pose_t = ts
+                if esp_moving:
+                    self._still_scans = 0
+                elif q >= 0.24 and conf < 0.28:
+                    self._still_scans += 1
 
             if self.mode == "mapping" and (not self.map_locked):
                 moved = (
@@ -1357,16 +1616,18 @@ class SlamMapper:
                 )
                 if moved:
                     self._still_scans = 0
-                if q >= 0.28 and (not esp_rotating) and (moved or ((not esp_moving) and self._still_scans < 3)):
+                good_map_scan = ((q >= 0.30 and conf < 0.22) or self.scan_count < 6)
+                low_rot = (not esp_rotating) and (abs(math.degrees(self._omega)) < 55.0)
+                if good_map_scan and low_rot and (moved or ((not esp_moving) and self._still_scans < 3)):
                     self._integrate_2d(self.px, self.py, self.th, rx, ry)
                     self._kf_pose = (self.px, self.py, self.th)
                     if not esp_moving:
                         self._still_scans += 1
-                if hp_pts_3d is not None and q >= 0.28 and (not esp_rotating) and ((not esp_moving) or self.esp is None):
+                if hp_pts_3d is not None and good_map_scan and low_rot and ((not esp_moving) or self.esp is None):
                     self._integrate_3d(self.px, self.py, self.th, hp_pts_3d)
-                if hp_color_pts is not None and q >= 0.28 and (not esp_rotating) and ((not esp_moving) or self.esp is None):
+                if hp_color_pts is not None and good_map_scan and low_rot and ((not esp_moving) or self.esp is None):
                     self._integrate_color_3d(self.px, self.py, self.th, hp_color_pts)
-            elif self.enrich_3d and self.has_map and self.localized and q >= 0.32 and (not esp_rotating) and ((not esp_moving) or self.esp is None):
+            elif self.enrich_3d and self.has_map and self.localized and q >= 0.32 and conf < 0.22 and (not esp_rotating) and ((not esp_moving) or self.esp is None):
                 if hp_pts_3d is not None:
                     self._integrate_3d(self.px, self.py, self.th, hp_pts_3d)
                 if hp_color_pts is not None:
@@ -2021,6 +2282,7 @@ class SlamMapper:
                 "scan_count": self.scan_count,
                 "match_ms": self.last_match_ms,
                 "match_q": self.last_match_q,
+                "conflict": round(self.last_conflict, 3),
                 "cells_2d": self._cells_2d,
                 "cells_3d": self._cells_3d,
                 "cells_free": self._cells_free,
