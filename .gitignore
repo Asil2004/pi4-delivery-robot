@@ -21,6 +21,9 @@ build/
 install/
 log/
 
+# Large local captures
+samples_3d/
+
 # OS & editor files
 .DS_Store
 Thumbs.db

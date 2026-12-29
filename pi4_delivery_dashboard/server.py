@@ -1138,6 +1138,65 @@ def make_handler(poller, esp, cam4k=None, calib=None, speaker=None, marker_det=N
                 self._send_json(200, res)
                 return
 
+            if u.path == "/api/depth/rgbd_bundle":
+                if poller.cam is None or not poller.cam.ok:
+                    self._send_json(503, {"ok": False, "error": "HP60C ishlamayapti"})
+                    return
+                qs = parse_qs(u.query)
+                try:
+                    max_pts = max(500, min(40000, int(qs.get("max_pts", ["25000"])[0])))
+                except (ValueError, TypeError):
+                    max_pts = 25000
+                try:
+                    import io as _io
+                    import cv2 as _cv2
+                    import numpy as _np
+                    pts7, dseq = poller.cam.colored_points_3d(max_pts=max_pts)
+                    bgr, _ = poller.cam.color()
+                    if bgr is None:
+                        self._send_json(503, {"ok": False, "error": "HP60C RGB kadr yo'q"})
+                        return
+                    okj, enc = _cv2.imencode(".jpg", bgr, [_cv2.IMWRITE_JPEG_QUALITY, 90])
+                    if not okj:
+                        self._send_json(500, {"ok": False, "error": "JPEG kodlash xatosi"})
+                        return
+                    rgb_jpg = enc.tobytes()
+                    dst = poller.cam.status()
+                    sl_st = slam.status() if slam is not None else {}
+                    if lidar is not None and lidar.ok:
+                        la, ld, _ = lidar.scan_polar()
+                        l_ang = _np.asarray(la, dtype=_np.float32)
+                        l_dst = _np.asarray(ld, dtype=_np.float32)
+                    else:
+                        l_ang = _np.empty(0, dtype=_np.float32)
+                        l_dst = _np.empty(0, dtype=_np.float32)
+                    meta = {
+                        "ts": time.time(),
+                        "depth_seq": int(dseq),
+                        "img_w": int(bgr.shape[1]),
+                        "img_h": int(bgr.shape[0]),
+                        "color_fx": float(getattr(poller.cam, "color_fx", 590.0)),
+                        "height": float(dst.get("height") or 0.10),
+                        "pitch": float(dst.get("pitch") or 0.0),
+                        "roll": float(dst.get("roll") or 0.0),
+                        "pose": sl_st.get("pose") or {"x": 0.0, "y": 0.0, "deg": 0.0},
+                        "match_q": float(sl_st.get("match_q") or 0.0),
+                        "pts_count": int(pts7.shape[0]),
+                    }
+                    buf = _io.BytesIO()
+                    _np.savez_compressed(
+                        buf,
+                        pts7=pts7.astype(_np.float32),
+                        rgb_jpg=_np.frombuffer(rgb_jpg, dtype=_np.uint8),
+                        lidar_ang=l_ang,
+                        lidar_dist=l_dst,
+                        meta_json=_np.array(json.dumps(meta, ensure_ascii=False)),
+                    )
+                    self._send_bytes(200, buf.getvalue(), "application/octet-stream")
+                except Exception as e:
+                    self._send_json(500, {"ok": False, "error": str(e)})
+                return
+
             if u.path in ("/api/depth/frame.jpg", "/api/depth/stream"):
                 view = parse_qs(u.query).get("v", ["depth"])[0]
                 if view not in ("camera", "depth", "map", "overlay"):
