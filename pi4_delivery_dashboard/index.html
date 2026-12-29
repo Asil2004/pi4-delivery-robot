@@ -484,6 +484,89 @@
     overflow-y: auto;
     line-height: 1.45;
   }
+
+  /* Embedded 1-usul Dense 3D WebGL Viewer */
+  .dense3d-wrap {
+    position: absolute;
+    inset: 0;
+    background: #0b0f17;
+    display: none;
+    z-index: 6;
+    touch-action: none;
+    user-select: none;
+  }
+  .dense3d-canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    cursor: grab;
+  }
+  .dense3d-canvas:active { cursor: grabbing; }
+  .dense3d-top {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    pointer-events: none;
+    z-index: 8;
+  }
+  .dense3d-bot {
+    position: absolute;
+    bottom: 8px;
+    left: 8px;
+    right: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    pointer-events: none;
+    z-index: 8;
+  }
+  .dense3d-chip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    background: rgba(11, 15, 23, 0.84);
+    backdrop-filter: blur(8px);
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    border-radius: 9px;
+    padding: 5px 8px;
+    font-size: 11px;
+    color: var(--text);
+    pointer-events: auto;
+  }
+  .dense3d-chip input[type=range] { width: 72px; accent-color: var(--accent); }
+  .dense3d-empty {
+    position: absolute;
+    inset: 0;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    background: rgba(11, 15, 23, 0.72);
+    color: var(--muted);
+    font-size: 13px;
+    text-align: center;
+    padding: 20px;
+    z-index: 7;
+  }
+  .dense3d-badge {
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.16);
+    color: var(--accent);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+  }
 </style>
 </head>
 <body>
@@ -514,6 +597,7 @@
       <div class="tabs">
         <button class="btn active" data-view="slam" onclick="setView('slam', this)">SLAM Xarita (2D+3D)</button>
         <button class="btn" data-view="slam3d" onclick="setView('slam3d', this)">3D Xarita (HP60C)</button>
+        <button class="btn" data-view="dense3d" onclick="setView('dense3d', this)">3D Bulut (360°)</button>
         <button class="btn" data-view="lidar" onclick="setView('lidar', this)">360° LiDAR</button>
         <button class="btn hp-only" data-view="vision" onclick="setView('vision', this)">To'siq (HP60C)</button>
         <button class="btn hp-only" data-view="overlay" onclick="setView('overlay', this)">HP60C AR</button>
@@ -531,6 +615,43 @@
         <video id="vid1" autoplay muted playsinline></video>
         <svg id="qrSvg1" class="qr-svg" viewBox="0 0 1000 1000" preserveAspectRatio="none"></svg>
         <div id="cross1" class="crosshair"></div>
+        <div id="dense3dWrap" class="dense3d-wrap">
+          <canvas id="dense3dCanvas" class="dense3d-canvas"></canvas>
+          <div class="dense3d-top">
+            <div class="dense3d-chip">
+              <strong style="color:#f8fafc">3D Bulut (1-usul)</strong>
+              <span id="d3RenBadge" class="dense3d-badge">WebGL</span>
+              <span id="d3StatsHud" style="color:var(--muted)">--</span>
+            </div>
+            <div class="dense3d-chip">
+              <button class="btn sm active" data-d3preset="iso1" onclick="Dense3DViewer.setPreset('iso1')">Izometrik 1</button>
+              <button class="btn sm" data-d3preset="iso2" onclick="Dense3DViewer.setPreset('iso2')">Izometrik 2</button>
+              <button class="btn sm" data-d3preset="top" onclick="Dense3DViewer.setPreset('top')">Yuqoridan</button>
+              <button class="btn sm" data-d3preset="inside" onclick="Dense3DViewer.setPreset('inside')">Ichkaridan</button>
+              <button class="btn sm" onclick="dense3dLoadData(true)" title="Qayta yuklash">↻</button>
+            </div>
+          </div>
+          <div id="dense3dEmpty" class="dense3d-empty">
+            <strong>Hozircha 3D nuqtali bulut bo'sh</strong>
+            <span>Birinchi kadrni oling yoki Avto 360° skan boshlang</span>
+            <div class="row" style="gap:8px;justify-content:center">
+              <button class="btn green" onclick="dense3dAction('capture')">3D Kadr Olish</button>
+              <button class="btn active" onclick="dense3dAction('start_scan',{mode:'pano360'})">Avto 360° Scan</button>
+            </div>
+          </div>
+          <div class="dense3d-bot">
+            <div class="dense3d-chip">
+              <label style="display:flex;align-items:center;gap:4px">Nuqta <input id="d3PtSize" type="range" min="1" max="8" step="0.5" value="2.5"><span id="d3PtVal">2.5</span></label>
+              <label style="display:flex;align-items:center;gap:4px">Z <input id="d3ZSlice" type="range" min="0.2" max="2.5" step="0.05" value="2.5"><span id="d3ZVal">2.5m</span></label>
+            </div>
+            <div class="dense3d-chip">
+              <button id="d3BtnLidar" class="btn sm green active" onclick="Dense3DViewer.toggle('lidar')">LD19</button>
+              <button id="d3BtnTraj" class="btn sm amber active" onclick="Dense3DViewer.toggle('traj')">Yo'l</button>
+              <button id="d3BtnGrid" class="btn sm active" onclick="Dense3DViewer.toggle('grid')">Setka</button>
+              <a class="btn sm active" href="/api/dense3d/export.ply" download="room_3d_cloud.ply" style="text-decoration:none">.PLY</a>
+            </div>
+          </div>
+        </div>
         <div class="cam-offline">
           <strong>Oqim kutilmoqda</strong><br>
           <span id="cam1OffMsg">Ulanish tekshirilmoqda...</span>
@@ -787,6 +908,29 @@
           <button class="btn sm active" onclick="startNewSlamMap()">+ Yangi Xarita</button>
         </div>
         <div id="slamMapList" style="display:flex;flex-direction:column;gap:5px"></div>
+      </div>
+
+      <div class="card">
+        <div class="row between">
+          <strong style="font-size:13px">Zich Rangli 3D Bulut (1-usul · WebGL + .PLY)</strong>
+          <span id="dense3dPill" class="state-pill">TAYYOR</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--muted)" id="dense3dInfo">Voksel: 0 · Kadr: 0 · -- m</div>
+        <div class="row" style="flex-wrap:wrap">
+          <button id="btnD3Cap" class="btn sm green" style="flex:1" onclick="dense3dAction('capture')">3D Kadr Olish</button>
+          <button id="btnD3Pano" class="btn sm active" style="flex:1" onclick="dense3dAction('start_scan',{mode:'pano360'})">Avto 360° Scan</button>
+          <button id="btnD3Room" class="btn sm" style="flex:1" onclick="dense3dAction('start_scan',{mode:'room'})">To'liq Xona Scan</button>
+          <button id="btnD3Stop" class="btn sm red" onclick="dense3dAction('stop_scan')">To'xtatish</button>
+        </div>
+        <div class="row between" style="flex-wrap:wrap">
+          <label class="switch"><input id="chkDenseFloor" type="checkbox" checked onchange="dense3dAction('config',{include_floor:this.checked})"><span>Pol rangini qo'shish</span></label>
+          <button class="btn sm active" onclick="setView('dense3d', document.querySelector('[data-view=dense3d]'))">3D Bulutni Ochish</button>
+        </div>
+        <div class="row">
+          <button class="btn sm" style="flex:1" onclick="dense3dAction('save')">Saqlash</button>
+          <button class="btn sm red" style="flex:1" onclick="dense3dClear()">Tozalash</button>
+          <a class="btn sm active" id="btnDensePly" style="flex:1;text-align:center;text-decoration:none" href="/api/dense3d/export.ply" download="room_3d_cloud.ply">.PLY Yuklab Olish</a>
+        </div>
       </div>
 
       <div class="card">
@@ -1127,6 +1271,7 @@ function slot1Kind() {
   if (v === "lidar") return "lidar";
   if (v === "slam") return "slam";
   if (v === "slam3d") return "slam3d";
+  if (v === "dense3d") return "dense3d";
   return "depth";
 }
 
@@ -1134,6 +1279,7 @@ function viewLabel(v) {
   const map = {
     slam: "SLAM Xarita (2D LD19 + 3D HP60C)",
     slam3d: "3D Xarita (LD19 + HP60C)",
+    dense3d: "3D Bulut (360° WebGL · 1-usul)",
     lidar: "360° LD19 LiDAR Xarita",
     vision: "To'siq (HP60C RGB+3D)",
     cam4k: "4K Kuzatuv & QR",
@@ -1255,6 +1401,40 @@ function ensureSlot1(force) {
   const v1 = slot1View();
   const kind = slot1Kind();
   const is4k = kind === "cam4k";
+  const isDense = kind === "dense3d";
+  const d3Wrap = document.getElementById("dense3dWrap");
+  const vid1 = document.getElementById("vid1");
+  const qrSvg1 = document.getElementById("qrSvg1");
+  const offEl = box1.querySelector(".cam-offline");
+
+  if (isDense) {
+    stopWebRTC();
+    box1.classList.remove("wide", "clickable", "live", "live-video");
+    img1.style.display = "none";
+    img1.removeAttribute("src");
+    if (vid1) vid1.style.display = "none";
+    if (qrSvg1) qrSvg1.style.display = "none";
+    if (offEl) offEl.style.display = "none";
+    badge1.style.display = "none";
+    if (d3Wrap) d3Wrap.style.display = "block";
+    activeSlot1View = v1;
+    Dense3DViewer.init();
+    Dense3DViewer.resize();
+    if (lastDense3dLoadedVer < 0 || lastDense3dLoadedVer !== lastDense3dStateVer) {
+      dense3dLoadData(false);
+    } else {
+      Dense3DViewer.render();
+    }
+    return;
+  }
+
+  if (d3Wrap) d3Wrap.style.display = "none";
+  img1.style.display = "";
+  if (vid1) vid1.style.display = "";
+  if (qrSvg1) qrSvg1.style.display = "";
+  if (offEl) offEl.style.display = "";
+  badge1.style.display = "";
+
   const ready = kind === "cam4k" ? lastCam4kReady : (kind === "vision" ? (lastDepthOk || lastVisOk) : ((kind === "lidar" || kind === "slam") ? true : lastDepthOk));
 
   box1.classList.toggle("wide", is4k);
@@ -2148,6 +2328,7 @@ async function pollState() {
     }
     if (hasHp) renderVision(vis);
     if (st.slam) renderSlam(st.slam);
+    if (st.dense3d) renderDense3dState(st.dense3d);
 
     const prevWebrtcOn = !!(webrtcInfo && webrtcInfo.enabled);
     webrtcInfo = k.webrtc || { enabled: false };
@@ -2279,6 +2460,502 @@ async function pollState() {
 }
 
 refreshQrPreview();
+
+// --- Embedded 1-usul Dense 3D WebGL 360° Viewer ---
+let lastDense3dStateVer = -1;
+let lastDense3dLoadedVer = -1;
+let dense3dLoading = false;
+
+const Dense3DViewer = (() => {
+  let inited = false;
+  let canvas = null;
+  let gl = null;
+  let ctx2d = null;
+  let useGl = false;
+  let prog = null, loc = null;
+  let bufPos = null, bufCol = null, bufLid = null, bufGrid = null, bufTraj = null;
+
+  let posF32 = new Float32Array(0);
+  let colF32 = new Float32Array(0);
+  let colU8 = new Uint8Array(0);
+  let lidF32 = new Float32Array(0);
+  let trajF32 = new Float32Array(0);
+  let gridF32 = new Float32Array(0);
+  let N = 0, NL = 0;
+
+  let yaw = 35 * Math.PI / 180;
+  let pitch = 28 * Math.PI / 180;
+  let dist = 5.5;
+  let camDistDef = 5.5;
+  let target = [0, 0, 0.5];
+  let ptSize = 2.5;
+  let maxZ = 2.5;
+  let showLidar = true, showTraj = true, showGrid = true;
+  let raf = 0;
+  let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+  function b64ToBytes(b64) {
+    if (!b64) return new Uint8Array(0);
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+
+  function getBasis() {
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    const cx = target[0] + dist * cp * sy;
+    const cyPos = target[1] - dist * cp * cy;
+    const cz = target[2] + dist * sp;
+    let fx = target[0] - cx, fy = target[1] - cyPos, fz = target[2] - cz;
+    const fn = Math.hypot(fx, fy, fz) || 1;
+    fx /= fn; fy /= fn; fz /= fn;
+    let rx = fy, ry = -fx, rz = 0;
+    const rn = Math.hypot(rx, ry);
+    if (rn < 1e-4) { rx = 1; ry = 0; } else { rx /= rn; ry /= rn; }
+    const ux = ry * fz - rz * fy;
+    const uy = rz * fx - rx * fz;
+    const uz = rx * fy - ry * fx;
+    return { pos: [cx, cyPos, cz], f: [fx, fy, fz], r: [rx, ry, rz], u: [ux, uy, uz] };
+  }
+
+  function buildMVP(w, h) {
+    const b = getBasis();
+    const fov = 56 * Math.PI / 180;
+    const near = 0.08, far = 60.0;
+    const t = 1 / Math.tan(fov / 2);
+    const asp = w / Math.max(1, h);
+    const V = [
+      b.r[0], b.u[0], -b.f[0], 0,
+      b.r[1], b.u[1], -b.f[1], 0,
+      b.r[2], b.u[2], -b.f[2], 0,
+      -(b.r[0]*b.pos[0] + b.r[1]*b.pos[1] + b.r[2]*b.pos[2]),
+      -(b.u[0]*b.pos[0] + b.u[1]*b.pos[1] + b.u[2]*b.pos[2]),
+      (b.f[0]*b.pos[0] + b.f[1]*b.pos[1] + b.f[2]*b.pos[2]),
+      1
+    ];
+    const P = [
+      t / asp, 0, 0, 0,
+      0, t, 0, 0,
+      0, 0, (far + near) / (near - far), -1,
+      0, 0, (2 * far * near) / (near - far), 0
+    ];
+    const out = new Float32Array(16);
+    for (let c = 0; c < 4; c++) {
+      for (let r = 0; r < 4; r++) {
+        out[c * 4 + r] =
+          P[0 * 4 + r] * V[c * 4 + 0] +
+          P[1 * 4 + r] * V[c * 4 + 1] +
+          P[2 * 4 + r] * V[c * 4 + 2] +
+          P[3 * 4 + r] * V[c * 4 + 3];
+      }
+    }
+    return out;
+  }
+
+  function mkBuf(data) {
+    const b = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    return b;
+  }
+
+  function init() {
+    if (inited) return;
+    canvas = document.getElementById("dense3dCanvas");
+    if (!canvas) return;
+    inited = true;
+
+    const badge = document.getElementById("d3RenBadge");
+    try {
+      gl = canvas.getContext("webgl", { antialias: true, preserveDrawingBuffer: false })
+        || canvas.getContext("experimental-webgl");
+    } catch (_) { gl = null; }
+
+    if (gl) {
+      useGl = true;
+      if (badge) badge.textContent = "WebGL 60FPS";
+      const vsSrc = `
+        attribute vec3 aPos;
+        attribute vec3 aCol;
+        uniform mat4 uMVP;
+        uniform float uPtSize;
+        uniform float uMaxZ;
+        uniform float uUseCol;
+        uniform vec3 uSolidCol;
+        varying vec3 vCol;
+        varying float vHide;
+        void main() {
+          vec4 clip = uMVP * vec4(aPos, 1.0);
+          gl_Position = clip;
+          float ps = uPtSize * (4.2 / max(1.2, clip.w));
+          gl_PointSize = clamp(ps, 1.0, 14.0);
+          vCol = mix(uSolidCol, aCol, uUseCol);
+          vHide = (uUseCol > 0.5 && aPos.z > uMaxZ) ? 1.0 : 0.0;
+        }`;
+      const fsSrc = `
+        precision mediump float;
+        varying vec3 vCol;
+        varying float vHide;
+        void main() {
+          if (vHide > 0.5) discard;
+          vec2 d = gl_PointCoord - 0.5;
+          if (dot(d, d) > 0.27) discard;
+          gl_FragColor = vec4(vCol, 1.0);
+        }`;
+      const mkSh = (type, src) => {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        return s;
+      };
+      prog = gl.createProgram();
+      gl.attachShader(prog, mkSh(gl.VERTEX_SHADER, vsSrc));
+      gl.attachShader(prog, mkSh(gl.FRAGMENT_SHADER, fsSrc));
+      gl.linkProgram(prog);
+      gl.useProgram(prog);
+      loc = {
+        aPos: gl.getAttribLocation(prog, "aPos"),
+        aCol: gl.getAttribLocation(prog, "aCol"),
+        uMVP: gl.getUniformLocation(prog, "uMVP"),
+        uPtSize: gl.getUniformLocation(prog, "uPtSize"),
+        uMaxZ: gl.getUniformLocation(prog, "uMaxZ"),
+        uUseCol: gl.getUniformLocation(prog, "uUseCol"),
+        uSolidCol: gl.getUniformLocation(prog, "uSolidCol"),
+      };
+      gl.enable(gl.DEPTH_TEST);
+      gl.clearColor(0.043, 0.059, 0.09, 1.0);
+      bufPos = mkBuf(new Float32Array(0));
+      bufCol = mkBuf(new Float32Array(0));
+      bufLid = mkBuf(new Float32Array(0));
+      bufGrid = mkBuf(new Float32Array(0));
+      bufTraj = mkBuf(new Float32Array(0));
+    } else {
+      useGl = false;
+      ctx2d = canvas.getContext("2d");
+      if (badge) badge.textContent = "Canvas 2D";
+    }
+
+    // Pointer / Touch controls
+    let dragging = false, panMode = false, lx = 0, ly = 0, pinchDist = 0;
+    canvas.addEventListener("contextmenu", e => e.preventDefault());
+    canvas.addEventListener("pointerdown", e => {
+      dragging = true;
+      panMode = (e.button === 2 || e.shiftKey);
+      lx = e.clientX; ly = e.clientY;
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+    canvas.addEventListener("pointermove", e => {
+      if (!dragging) return;
+      const dx = e.clientX - lx, dy = e.clientY - ly;
+      lx = e.clientX; ly = e.clientY;
+      if (panMode) {
+        const b = getBasis();
+        const k = dist * 0.0016;
+        target[0] += (-b.r[0] * dx + b.u[0] * dy) * k;
+        target[1] += (-b.r[1] * dx + b.u[1] * dy) * k;
+        target[2] += (-b.r[2] * dx + b.u[2] * dy) * k;
+      } else {
+        yaw += dx * 0.0068;
+        pitch = Math.max(-1.45, Math.min(1.52, pitch + dy * 0.0068));
+      }
+      requestRender();
+    });
+    canvas.addEventListener("pointerup", () => { dragging = false; });
+    canvas.addEventListener("pointercancel", () => { dragging = false; });
+    canvas.addEventListener("wheel", e => {
+      e.preventDefault();
+      dist = Math.max(0.5, Math.min(30.0, dist * (e.deltaY > 0 ? 1.12 : 0.89)));
+      requestRender();
+    }, { passive: false });
+    canvas.addEventListener("touchstart", e => {
+      if (e.touches.length === 2) {
+        pinchDist = Math.hypot(
+          e.touches[0].clientX - e.touches[1].clientX,
+          e.touches[0].clientY - e.touches[1].clientY
+        );
+      }
+    }, { passive: true });
+    canvas.addEventListener("touchmove", e => {
+      if (e.touches.length === 2) {
+        const nd = Math.hypot(
+          e.touches[0].clientX - e.touches[1].clientX,
+          e.touches[0].clientY - e.touches[1].clientY
+        );
+        if (pinchDist > 0) dist = Math.max(0.5, Math.min(30.0, dist * (pinchDist / nd)));
+        pinchDist = nd;
+        requestRender();
+      }
+    }, { passive: true });
+
+    document.getElementById("d3PtSize").addEventListener("input", e => {
+      ptSize = parseFloat(e.target.value);
+      document.getElementById("d3PtVal").textContent = ptSize.toFixed(1);
+      requestRender();
+    });
+    document.getElementById("d3ZSlice").addEventListener("input", e => {
+      maxZ = parseFloat(e.target.value);
+      document.getElementById("d3ZVal").textContent = maxZ.toFixed(2) + "m";
+      requestRender();
+    });
+    window.addEventListener("resize", () => {
+      if (currentView === "dense3d") { resize(); requestRender(); }
+    });
+  }
+
+  function resize() {
+    if (!canvas) return;
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(100, Math.floor(rect.width * dpr));
+    const h = Math.max(100, Math.floor(rect.height * dpr));
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w; canvas.height = h;
+    }
+  }
+
+  function setData(d) {
+    init();
+    N = Number(d.n_pts || 0);
+    NL = Number(d.n_lidar || 0);
+    const emptyEl = document.getElementById("dense3dEmpty");
+    if (emptyEl) emptyEl.style.display = N === 0 ? "flex" : "none";
+
+    const sp = d.span_m || { x: 0, y: 0, z: 0 };
+    document.getElementById("d3StatsHud").textContent = N > 0
+      ? `${N.toLocaleString()} nuqta · ${d.frames || 0} kadr · ${Number(sp.x).toFixed(1)}×${Number(sp.y).toFixed(1)} m`
+      : "0 nuqta";
+
+    const pI16 = new Int16Array(b64ToBytes(d.pos_b64).buffer);
+    colU8 = b64ToBytes(d.col_b64);
+    const lI16 = new Int16Array(b64ToBytes(d.lid_b64).buffer);
+
+    posF32 = new Float32Array(N * 3);
+    colF32 = new Float32Array(N * 3);
+    for (let i = 0; i < N * 3; i++) {
+      posF32[i] = pI16[i] * 0.001;
+      colF32[i] = colU8[i] / 255.0;
+    }
+    lidF32 = new Float32Array(NL * 3);
+    for (let i = 0; i < NL * 3; i++) lidF32[i] = lI16[i] * 0.001;
+
+    const tr = [];
+    (d.traj || []).forEach(p => tr.push(p[0], p[1], p[2]));
+    trajF32 = new Float32Array(tr);
+
+    const gv = [];
+    const gr = Math.max(4, Math.ceil(Math.max(Number(sp.x || 4), Number(sp.y || 4)) * 0.75) + 1);
+    for (let i = -gr; i <= gr; i++) {
+      gv.push(i, -gr, 0, i, gr, 0);
+      gv.push(-gr, i, 0, gr, i, 0);
+    }
+    gridF32 = new Float32Array(gv);
+
+    camDistDef = Math.max(3.5, Number(d.cam_dist || 5.5));
+    const zInp = document.getElementById("d3ZSlice");
+    const zm = Math.max(1.0, Number(d.z_max || 2.0) + 0.1);
+    zInp.max = zm.toFixed(2);
+    if (maxZ > zm || maxZ < 0.3) {
+      maxZ = zm;
+      zInp.value = zm.toFixed(2);
+      document.getElementById("d3ZVal").textContent = zm.toFixed(2) + "m";
+    }
+
+    if (useGl && gl) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, bufPos);
+      gl.bufferData(gl.ARRAY_BUFFER, posF32, gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, bufCol);
+      gl.bufferData(gl.ARRAY_BUFFER, colF32, gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, bufLid);
+      gl.bufferData(gl.ARRAY_BUFFER, lidF32, gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, bufTraj);
+      gl.bufferData(gl.ARRAY_BUFFER, trajF32, gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, bufGrid);
+      gl.bufferData(gl.ARRAY_BUFFER, gridF32, gl.STATIC_DRAW);
+    }
+    resize();
+    requestRender();
+  }
+
+  function setPreset(name) {
+    document.querySelectorAll("[data-d3preset]").forEach(b => b.classList.toggle("active", b.dataset.d3preset === name));
+    if (name === "iso1") { target = [0, 0, 0.55]; yaw = 35 * Math.PI / 180; pitch = 28 * Math.PI / 180; dist = camDistDef; }
+    else if (name === "iso2") { target = [0, 0, 0.55]; yaw = 215 * Math.PI / 180; pitch = 28 * Math.PI / 180; dist = camDistDef; }
+    else if (name === "top") { target = [0, 0, 0.3]; yaw = 0; pitch = 86 * Math.PI / 180; dist = camDistDef * 1.05; }
+    else if (name === "inside") { target = [0.2, 0.0, 0.65]; yaw = 140 * Math.PI / 180; pitch = 10 * Math.PI / 180; dist = Math.max(1.8, camDistDef * 0.42); }
+    requestRender();
+  }
+
+  function toggle(kind) {
+    if (kind === "lidar") { showLidar = !showLidar; document.getElementById("d3BtnLidar").classList.toggle("active", showLidar); }
+    else if (kind === "traj") { showTraj = !showTraj; document.getElementById("d3BtnTraj").classList.toggle("active", showTraj); }
+    else if (kind === "grid") { showGrid = !showGrid; document.getElementById("d3BtnGrid").classList.toggle("active", showGrid); }
+    requestRender();
+  }
+
+  function render() {
+    if (!inited || !canvas) return;
+    resize();
+    const w = canvas.width, h = canvas.height;
+    if (useGl && gl) {
+      gl.viewport(0, 0, w, h);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.uniformMatrix4fv(loc.uMVP, false, buildMVP(w, h));
+      gl.uniform1f(loc.uMaxZ, maxZ);
+
+      if (showGrid && gridF32.length) {
+        gl.uniform1f(loc.uUseCol, 0.0);
+        gl.uniform3f(loc.uSolidCol, 0.19, 0.24, 0.31);
+        gl.disableVertexAttribArray(loc.aCol);
+        gl.bindBuffer(gl.ARRAY_BUFFER, bufGrid);
+        gl.enableVertexAttribArray(loc.aPos);
+        gl.vertexAttribPointer(loc.aPos, 3, gl.FLOAT, false, 0, 0);
+        gl.drawArrays(gl.LINES, 0, gridF32.length / 3);
+      }
+      if (N > 0) {
+        gl.uniform1f(loc.uUseCol, 1.0);
+        gl.uniform1f(loc.uPtSize, ptSize * dpr);
+        gl.bindBuffer(gl.ARRAY_BUFFER, bufPos);
+        gl.enableVertexAttribArray(loc.aPos);
+        gl.vertexAttribPointer(loc.aPos, 3, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, bufCol);
+        gl.enableVertexAttribArray(loc.aCol);
+        gl.vertexAttribPointer(loc.aCol, 3, gl.FLOAT, false, 0, 0);
+        gl.drawArrays(gl.POINTS, 0, N);
+      }
+      if (showLidar && NL > 0) {
+        gl.uniform1f(loc.uUseCol, 0.0);
+        gl.uniform3f(loc.uSolidCol, 0.28, 0.96, 0.50);
+        gl.uniform1f(loc.uPtSize, Math.max(2.0, ptSize * 0.9) * dpr);
+        gl.disableVertexAttribArray(loc.aCol);
+        gl.bindBuffer(gl.ARRAY_BUFFER, bufLid);
+        gl.vertexAttribPointer(loc.aPos, 3, gl.FLOAT, false, 0, 0);
+        gl.drawArrays(gl.POINTS, 0, NL);
+      }
+      if (showTraj && trajF32.length >= 3) {
+        gl.uniform1f(loc.uUseCol, 0.0);
+        gl.uniform3f(loc.uSolidCol, 0.98, 0.74, 0.18);
+        gl.disableVertexAttribArray(loc.aCol);
+        gl.bindBuffer(gl.ARRAY_BUFFER, bufTraj);
+        gl.vertexAttribPointer(loc.aPos, 3, gl.FLOAT, false, 0, 0);
+        if (trajF32.length >= 6) gl.drawArrays(gl.LINE_STRIP, 0, trajF32.length / 3);
+        gl.uniform1f(loc.uPtSize, 5.5 * dpr);
+        gl.uniform3f(loc.uSolidCol, 0.22, 0.74, 0.97);
+        gl.drawArrays(gl.POINTS, 0, trajF32.length / 3);
+      }
+    } else if (ctx2d) {
+      ctx2d.fillStyle = "#0b0f17";
+      ctx2d.fillRect(0, 0, w, h);
+      const b = getBasis();
+      const f = Math.min(w, h) * 0.92;
+      const step = Math.max(1, Math.ceil(N / 18000));
+      const items = [];
+      for (let i = 0; i < N; i += step) {
+        const z = posF32[i * 3 + 2];
+        if (z > maxZ) continue;
+        const dx = posF32[i * 3] - b.pos[0];
+        const dy = posF32[i * 3 + 1] - b.pos[1];
+        const dz = z - b.pos[2];
+        const cz = dx * b.f[0] + dy * b.f[1] + dz * b.f[2];
+        if (cz <= 0.12) continue;
+        const u = w * 0.5 + (dx * b.r[0] + dy * b.r[1] + dz * b.r[2]) / cz * f;
+        const v = h * 0.5 - (dx * b.u[0] + dy * b.u[1] + dz * b.u[2]) / cz * f;
+        if (u < -4 || u > w + 4 || v < -4 || v > h + 4) continue;
+        items.push([cz, u, v, i]);
+      }
+      items.sort((a, c) => c[0] - a[0]);
+      const s = Math.max(1, ptSize * dpr);
+      for (const it of items) {
+        const k = it[3] * 3;
+        ctx2d.fillStyle = `rgb(${colU8[k]},${colU8[k + 1]},${colU8[k + 2]})`;
+        ctx2d.fillRect(it[1], it[2], s, s);
+      }
+    }
+  }
+
+  function requestRender() {
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; render(); });
+  }
+
+  return { init, resize, setData, setPreset, toggle, render, requestRender };
+})();
+
+async function dense3dLoadData(force) {
+  if (dense3dLoading) return;
+  if (!force && lastDense3dLoadedVer >= 0 && lastDense3dLoadedVer === lastDense3dStateVer) return;
+  dense3dLoading = true;
+  try {
+    const resp = await fetch("/api/dense3d/data?max_pts=60000");
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    const d = await resp.json();
+    if (d && d.ok) {
+      const first = lastDense3dLoadedVer < 0;
+      lastDense3dLoadedVer = Number(d.version || 0);
+      Dense3DViewer.setData(d);
+      if (first) Dense3DViewer.setPreset("iso1");
+    }
+  } catch (e) {
+    appendLog("3D bulut yuklash xatosi: " + (e.message || e));
+  } finally {
+    dense3dLoading = false;
+  }
+}
+
+async function dense3dAction(action, extra) {
+  const res = await postJson("/api/dense3d", Object.assign({ action }, extra || {}));
+  if (!res.ok && res.error) appendLog("3D Bulut: " + res.error);
+  else if (action === "capture" && res.capture) appendLog(`3D kadr qo'shildi: +${res.capture.added_raw} xom -> ${res.capture.total_voxels} voksel`);
+  else if (action === "start_scan") appendLog("Avto 3D skan boshlandi (" + ((extra && extra.mode) || "pano360") + ")");
+  else if (action === "stop_scan") appendLog("3D skan to'xtatildi");
+  else if (action === "save") appendLog("3D bulut saqlandi (dense_cloud.npz)");
+  else if (action === "clear") { appendLog("3D bulut tozalandi"); lastDense3dLoadedVer = -1; }
+  else if (action === "config") appendLog("Pol rangi: " + (extra && extra.include_floor ? "Yoqiq" : "O'chiq"));
+  if (res.dense3d) {
+    renderDense3dState(res.dense3d);
+    if (currentView === "dense3d") dense3dLoadData(true);
+  }
+  return res;
+}
+
+async function dense3dClear() {
+  if (!confirm("Zich 3D bulutni tozalashni xohlaysizmi?")) return;
+  await dense3dAction("clear", { delete_file: false });
+}
+
+function renderDense3dState(d3) {
+  if (!d3) return;
+  const ver = Number(d3.version || 0);
+  const pill = document.getElementById("dense3dPill");
+  const info = document.getElementById("dense3dInfo");
+  const chk = document.getElementById("chkDenseFloor");
+  const scanning = !!d3.scanning;
+  if (pill) {
+    pill.textContent = scanning ? `${d3.scan_step || 0}/${d3.scan_total || 0}` : (d3.voxels > 0 ? "TAYYOR" : "BO'SH");
+    pill.className = "state-pill " + (scanning ? "warn" : (d3.voxels > 0 ? "ok" : ""));
+  }
+  if (info) {
+    const sp = d3.span_m || { x: 0, y: 0, z: 0 };
+    const base = `Voksel: ${Number(d3.voxels || 0).toLocaleString()} · Kadr: ${d3.frames || 0} · LD19: ${d3.lidar_pts || 0} · ${Number(sp.x || 0).toFixed(1)}×${Number(sp.y || 0).toFixed(1)} m · ~${d3.ply_kb_est || 0} KB .ply`;
+    info.textContent = scanning && d3.scan_msg ? `${d3.scan_msg} — ${base}` : base;
+  }
+  if (chk && d3.include_floor != null && document.activeElement !== chk) {
+    chk.checked = !!d3.include_floor;
+  }
+  const bCap = document.getElementById("btnD3Cap");
+  const bPano = document.getElementById("btnD3Pano");
+  const bRoom = document.getElementById("btnD3Room");
+  const bStop = document.getElementById("btnD3Stop");
+  if (bCap) bCap.disabled = scanning;
+  if (bPano) bPano.disabled = scanning;
+  if (bRoom) bRoom.disabled = scanning;
+  if (bStop) bStop.classList.toggle("active", scanning);
+
+  if (ver !== lastDense3dStateVer) {
+    lastDense3dStateVer = ver;
+    if (currentView === "dense3d") dense3dLoadData(false);
+  }
+}
 async function pollLoop() {
   await pollState();
   setTimeout(pollLoop, 380);

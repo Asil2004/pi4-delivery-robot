@@ -41,6 +41,7 @@ FLOOR_VISION_CFG_PATH = os.path.join(HERE, "floor_vision.json")
 LIDAR_CFG_PATH = os.path.join(HERE, "lidar_cfg.json")
 SLAM_MAP_PATH = os.path.join(HERE, "room_map.npz")
 SLAM_WP_PATH = os.path.join(HERE, "map_waypoints.json")
+DENSE3D_PATH = os.path.join(HERE, "dense_cloud.npz")
 MOTOR_CFG_PATH = os.path.join(HERE, "motor_cfg.json")
 sys.path.insert(0, HERE)
 
@@ -87,6 +88,13 @@ try:
 except ImportError as _e:      # noqa
     SlamMapper = None
     SLAM_IMPORT_ERROR = "slam_map yuklanmadi: %s" % _e
+
+DENSE3D_IMPORT_ERROR = None
+try:
+    from dense_3d import DenseCloudManager
+except ImportError as _e:      # noqa
+    DenseCloudManager = None
+    DENSE3D_IMPORT_ERROR = "dense_3d yuklanmadi: %s" % _e
 
 DEPTH_IMPORT_ERROR = None
 try:
@@ -885,15 +893,18 @@ class DashboardServer(ThreadingHTTPServer):
     allow_reuse_address = True
 
 
-def make_handler(poller, esp, cam4k=None, calib=None, speaker=None, marker_det=None, webrtc_pub=None, station_store=None, qr_det=None, nav=None, floor_vis=None, sys_mon=None, lidar=None, slam=None):
+def make_handler(poller, esp, cam4k=None, calib=None, speaker=None, marker_det=None, webrtc_pub=None, station_store=None, qr_det=None, nav=None, floor_vis=None, sys_mon=None, lidar=None, slam=None, dense3d=None):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
-        def _send_bytes(self, code, data, ctype):
+        def _send_bytes(self, code, data, ctype, extra_headers=None):
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Cache-Control", "no-store")
+            if extra_headers:
+                for hk, hv in extra_headers.items():
+                    self.send_header(hk, hv)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -951,6 +962,7 @@ def make_handler(poller, esp, cam4k=None, calib=None, speaker=None, marker_det=N
                 snap["stations"] = station_store.list() if station_store is not None else []
                 snap["vision"] = floor_vis.status() if floor_vis is not None else {"ok": False, "enabled": False, "error": VISION_IMPORT_ERROR}
                 snap["slam"] = slam.status() if slam is not None else None
+                snap["dense3d"] = dense3d.status() if dense3d is not None else {"ok": False, "error": DENSE3D_IMPORT_ERROR}
                 snap["sys"] = sys_mon.snapshot() if sys_mon is not None else None
                 snap["ts"] = time.time()
                 self._send_json(200, snap)
@@ -1136,6 +1148,31 @@ def make_handler(poller, esp, cam4k=None, calib=None, speaker=None, marker_det=N
                 res = poller.cam.probe(pu, pv)
                 res["ok"] = True
                 self._send_json(200, res)
+                return
+
+            if u.path == "/api/dense3d/data":
+                if dense3d is None:
+                    self._send_json(503, {"ok": False, "error": DENSE3D_IMPORT_ERROR or "3D bulut moduli yo'q"})
+                    return
+                qs = parse_qs(u.query)
+                try:
+                    max_pts = max(5000, min(80000, int(qs.get("max_pts", ["60000"])[0])))
+                except (ValueError, TypeError):
+                    max_pts = 60000
+                self._send_json(200, dense3d.webgl_payload(max_pts=max_pts))
+                return
+
+            if u.path == "/api/dense3d/export.ply":
+                if dense3d is None:
+                    self._send_json(503, {"ok": False, "error": DENSE3D_IMPORT_ERROR or "3D bulut moduli yo'q"})
+                    return
+                data = dense3d.ply_bytes()
+                self._send_bytes(
+                    200,
+                    data,
+                    "application/octet-stream",
+                    extra_headers={"Content-Disposition": 'attachment; filename="room_3d_cloud.ply"'},
+                )
                 return
 
             if u.path == "/api/depth/rgbd_bundle":
@@ -1435,6 +1472,8 @@ def make_handler(poller, esp, cam4k=None, calib=None, speaker=None, marker_det=N
                 drive_id = str(data.get("drive") or "")
                 if cmd not in ("PING", "READ"):
                     poller.abort_auto_nav(send_stop=False)
+                    if dense3d is not None:
+                        dense3d.stop_scan()
                     if calib is not None:
                         calib.abort()
                 block = poller.manual_block(cmd)
@@ -1616,6 +1655,47 @@ def make_handler(poller, esp, cam4k=None, calib=None, speaker=None, marker_det=N
                     self._send_json(200, {"ok": True, "mission": nav.snapshot()})
                 except (TypeError, ValueError) as e:
                     self._send_json(200, {"ok": False, "error": str(e), "mission": nav.snapshot()})
+                return
+
+            if u.path == "/api/dense3d":
+                if dense3d is None:
+                    self._send_json(200, {"ok": False, "error": DENSE3D_IMPORT_ERROR or "3D bulut moduli yo'q"})
+                    return
+                action = str(data.get("action", "")).strip()
+                try:
+                    if action == "capture":
+                        st_d, info_d = dense3d.capture_now(
+                            max_pts=int(data.get("max_pts", 25000)),
+                            auto_save=bool(data.get("auto_save", True)),
+                        )
+                        self._send_json(200, {"ok": True, "capture": info_d, "dense3d": st_d})
+                        return
+                    elif action == "start_scan":
+                        mode = str(data.get("mode", "pano360"))
+                        clear_first = bool(data.get("clear_first", False))
+                        st_d = dense3d.start_auto_scan(mode=mode, clear_first=clear_first)
+                        self._send_json(200, {"ok": True, "dense3d": st_d})
+                        return
+                    elif action == "stop_scan":
+                        dense3d.stop_scan()
+                    elif action == "clear":
+                        dense3d.stop_scan()
+                        dense3d.clear(delete_file=bool(data.get("delete_file", False)))
+                    elif action == "save":
+                        dense3d.save()
+                    elif action == "load":
+                        ok_l = dense3d.load()
+                        self._send_json(200, {"ok": ok_l, "dense3d": dense3d.status()})
+                        return
+                    elif action == "config":
+                        dense3d.set_config(
+                            include_floor=data.get("include_floor") if "include_floor" in data else None,
+                        )
+                    else:
+                        raise ValueError("Noma'lum 3D action: " + action)
+                    self._send_json(200, {"ok": True, "dense3d": dense3d.status()})
+                except (TypeError, ValueError, RuntimeError, OSError) as e:
+                    self._send_json(200, {"ok": False, "error": str(e), "dense3d": dense3d.status()})
                 return
 
             if u.path == "/api/slam":
@@ -1876,10 +1956,14 @@ def main():
     cam4k = RgbCamera(args.cam4k, preset=args.cam4k_preset, on_demand=args.cam4k_ondemand) if RgbCamera is not None else None
     floor_vis = FloorVision(cam, None, FLOOR_VISION_CFG_PATH, fps=hp_vis_fps) if (use_hp60c and FloorVision is not None) else None
     slam = SlamMapper(lidar, cam, esp, map_path=SLAM_MAP_PATH, wp_path=SLAM_WP_PATH, hz=4.5) if (SlamMapper is not None and lidar is not None) else None
+    dense3d = DenseCloudManager(cam=cam, lidar=lidar, slam=slam, esp=esp, poller=None, sys_mon=sys_mon, save_path=DENSE3D_PATH) if DenseCloudManager is not None else None
     station_store = StationStore(STATIONS_PATH) if StationStore is not None else None
     nav = DeliveryNavigator(station_store, DELIVERY_CFG_PATH) if (station_store is not None and DeliveryNavigator is not None) else None
     qr_det = None
     poller = SafetyLoop(cam, esp, nav=nav, qr_det=None, speaker=speaker, floor_vis=floor_vis, sensor_mode=args.sensor_mode, lidar=lidar, slam=slam)
+    if dense3d is not None:
+        dense3d.poller = poller
+        dense3d.load()
     if floor_vis is not None:
         floor_vis.active_fn = lambda: floor_vis.viewed or floor_vis.guard_manual or poller.is_autonomous()
     def _esp_moving():
@@ -1926,7 +2010,7 @@ def main():
     calib = Calibrator(esp, CALIB_PATH)
     srv = DashboardServer(
         (args.host, args.port),
-        make_handler(poller, esp, cam4k, calib, speaker, marker_det, webrtc_pub, station_store, qr_det, nav, floor_vis, sys_mon, lidar, slam),
+        make_handler(poller, esp, cam4k, calib, speaker, marker_det, webrtc_pub, station_store, qr_det, nav, floor_vis, sys_mon, lidar, slam, dense3d),
     )
 
     restart_requested = {"flag": False}
@@ -1976,6 +2060,8 @@ def main():
             qr_det.stop()
         if floor_vis is not None:
             floor_vis.stop()
+        if dense3d is not None:
+            dense3d.stop_scan()
         if slam is not None:
             slam.stop()
         if marker_det is not None:

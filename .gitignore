@@ -23,6 +23,7 @@ log/
 
 # Large local captures
 samples_3d/
+pi4_delivery_dashboard/dense_cloud.npz
 
 # OS & editor files
 .DS_Store

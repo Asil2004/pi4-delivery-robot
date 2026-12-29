@@ -10,7 +10,7 @@
 [![SLAM](https://img.shields.io/badge/SLAM-2D%20%2B%203D%20Isometric-10B981)](#asosiy-imkoniyatlar-va-amaliy-foyda)
 [![Reloc](https://img.shields.io/badge/Localization-360%C2%B0%20~209ms-6366F1)](#asosiy-imkoniyatlar-va-amaliy-foyda)
 [![Video](https://img.shields.io/badge/WebRTC-4K%20%2F%20QR-8B5CF6)](#asosiy-imkoniyatlar-va-amaliy-foyda)
-[![Tests](https://img.shields.io/badge/Tests-22%2F22%20Passing-22C55E)](pi4_delivery_dashboard/test_delivery_logic.py)
+[![Tests](https://img.shields.io/badge/Tests-25%2F25%20Passing-22C55E)](pi4_delivery_dashboard/test_delivery_logic.py)
 [![Portal](https://img.shields.io/badge/GitHub%20Pages-Kirish%20Portali-0EA5E9?logo=githubpages&logoColor=white)](https://asil2004.github.io/pi4-delivery-robot/)
 
 </div>
@@ -34,6 +34,7 @@
 | 9 | **QR Bekat Yetkazish & Pi 4 Optimizatsiya** | SVG/PNG/A4 QR generator, `stop_on_qr`, `FloorVision`/QR uxlash rejimi, `cv2.setNumThreads(2)`, `ffmpeg 640px / 12 FPS`; `5V PAST` vs `ISSIQ!` | Protsessor yuki **`88% → 46.8%` ga tushgan**, HP60C **`~3 → 7.9 FPS` ga oshgan**; tizim qizimasdan barqaror ishlaydi va devordagi QR bekatni ko‘rib aniq to‘xtaydi |
 | 10 | **To‘g‘ridan-to‘g‘ri Pi 4 GPIO (`lgpio`) BTS7960 Boshqaruvi** | `gpio_motors.py` (`GPIO 17,27/22,23`, `RPWM`/`LPWM`), `auto` / `gpio` / `esp32` rejim, shoot-through blok, `0.75 s` watchdog, `atexit`/`stop()` tozalash va UI `Chap/O'ng teskari`, `Chap↔O'ng` | **ESP32 siz** ham to‘g‘ridan-to‘g‘ri Pi 4 dan motor boshqarish mumkin; buyruq yo‘q paytda barcha pinlar qattiq **`Output LOW (0V)`** da turadi va noto‘g‘ri ulangan motor simini qayta ulamasdan 1 bosishda to‘g‘rilaysiz |
 | 11 | **Ko‘p Xaritalar Kutubxonasi (`saved_maps/`)** | `save_map_as`, `select_map`, `new_map`, `delete_map`, `index.json`; mavjud `room_map.npz` avtomatik `Asosiy xona` ga ko‘chiriladi | Yangi xonani skanerlaganda **eski xarita va bekatlar o‘chib ketmaydi** — istalgan xonani 1 bosishda tanlab, o‘z nuqtalari bilan ishlatasiz |
+| 12 | **Zich Rangli 3D Bulut (1-usul · WebGL 360° + `.PLY`)** | `dense_3d.py` (`2.5 sm` voksel-o‘rtachalash, pol filtri, `LD19` konturi, robot yo‘li, `dense_cloud.npz`), `/api/dense3d/*` API, panel ichidagi `3D Bulut (360°)` WebGL 60 FPS ko‘ruvchi (Canvas 2D zaxira) | Brauzer/planshet ichida **xonani 360° aylantirib ko‘rasiz**, `3D Kadr Olish` / `Avto 360° Scan` / `To'liq Xona Scan` bilan jonli boyitasiz va **`room_3d_cloud.ply`** ni CloudCompare/Blender ga yuklab olasiz |
 
 ---
 
@@ -43,6 +44,7 @@
 
 | Sana | Yangilik / O‘zgarish | Amaliy Foyda va Natija |
 | :--- | :--- | :--- |
+| **2026-12-29** | **1-usul Zich Rangli 3D Bulut + WebGL 360° Ko‘ruvchi tizimga to‘liq qo‘shildi (`dense_3d.py`, `server.py`, `index.html`)** | `3D Bulut (360°)` tabi, `3D Kadr Olish`, `Avto 360° Scan`, `To'liq Xona Scan`, `Pol rangini qo'shish`, `Z` kesim, `LD19`/yo‘l qatlamlari va `.PLY` eksport jonli Pi 4 paneliga qo‘shildi; **`51 237` voksel** (`18` kadr, `7.11×7.32×1.89 m`) oldindan yuklandi, **`25/25 ALL_TESTS_PASSED`** |
 | **2026-12-29** | **3 ta realistik 3D/RGB xarita tizimi namunalari (`/api/depth/rgbd_bundle`, `build_3d_samples.py`)** | Jonli Pi 4 dan `8` ta sinxron kadr (`91 754` xom nuqta → `25 771` ta `2.5 sm` voksel, `q=0.65–0.68`) asosida: **(1)** Zich 3D `.ply` + 360° interaktiv ko‘ruvchi, **(2)** `1.5 sm/px` 2D ortofoto + Street-View `#1..#8`, **(3)** Nerfstudio/3DGS dataset (`det(R)=1.0000`, `RTX 2050 4GB` ga tayyor) yaratildi |
 | **2026-12-29** | **`100×100 m` SLAM (`±50 m`), LD19 `12 m` radius va HP60C Real RGB 2D/3D xarita** | Grid `2000×2000` (`10 000 m²`, `RAM 7.6%`), LD19 `max_range 6 m → 12 m` (to‘liq apparat radiusi), `color_bgr` + `has_color` bilan 2D/3D izometrik xaritaga HP60C real ranglari (`Reallik (HP60C RGB)` tugmasi); Pi 4 da `22/22 ALL_TESTS_PASSED`, `map.jpg` va `map3d.jpg` `200 OK` |
 | **2026-12-29** | **SLAM maydoni `9×` kattalashtirildi: `20×20 m → 60×60 m` (`±30 m`, `1200×1200`)** | Katta xona va koridorlar `5 sm` aniqlikda to‘liq sig‘adi (`3600 m²`), mahalliy ROI `_integrate_2d()` va bounding-box blur bilan tezlik saqlandi (`RAM 6.2%`), eski `400×400` xaritalar markazdan avtomatik moslashadi (`_fit_grid_array`); `22/22 ALL_TESTS_PASSED` |
@@ -76,7 +78,7 @@
 
 ## Tekshiruv va Test
 
-Barcha asosiy navigatsiya, SLAM (`100×100 m`, `12 m` LD19, HP60C RGB), ko‘p xaritalar kutubxonasi, lokalizatsiya, xarita tozalash, GPIO motor himoyasi va ko‘rish mantiqlari motorlarsiz oflayn testlar bilan tekshiriladi (**`22/22 ALL_TESTS_PASSED`**):
+Barcha asosiy navigatsiya, SLAM (`100×100 m`, `12 m` LD19, HP60C RGB), ko‘p xaritalar kutubxonasi, zich 3D bulut (`.PLY` + WebGL), lokalizatsiya, xarita tozalash, GPIO motor himoyasi va ko‘rish mantiqlari motorlarsiz oflayn testlar bilan tekshiriladi (**`25/25 ALL_TESTS_PASSED`**):
 
 ```bash
 cd pi4_delivery_dashboard

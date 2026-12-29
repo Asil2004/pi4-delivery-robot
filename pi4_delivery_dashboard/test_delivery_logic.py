@@ -1079,6 +1079,107 @@ def test_slam_large_area_100x100m_and_realistic_rgb():
     print(f"PASS: SLAM 100x100m, 12m LD19 & HP60C RGB texture (rgb_cells={st['cells_rgb'] if False else len(cpts)}, bounds={[round(v, 1) for v in sm._view_bounds]})")
 
 
+def test_dense3d_accumulate_voxel_and_floor_filter():
+    import math
+    from dense_3d import DenseCloudManager
+
+    dm = DenseCloudManager(voxel_m=0.025)
+    # 2 points in the same 2.5cm voxel (wall) + 1 floor point (is_floor=1)
+    pts7 = np.array([
+        [0.105, 1.005, 0.505, 0.0, 20.0, 40.0, 200.0],   # BGR
+        [0.110, 1.010, 0.510, 0.0, 40.0, 60.0, 220.0],   # same voxel -> avg RGB=(210,50,30)
+        [0.000, 1.200, 0.000, 1.0, 120.0, 130.0, 140.0], # floor
+    ], dtype=np.float32)
+    la = np.array([0.0, math.pi / 2.0, 0.0], dtype=np.float32)
+    ld = np.array([2.0, 1.5, 0.05], dtype=np.float32)  # 0.05m filtered out
+
+    r1 = dm.add_points(pts7, {"x": 1.0, "y": 2.0, "deg": 0.0}, lidar_ang=la, lidar_dist=ld, match_q=0.72)
+    assert r1["added_raw"] == 3 and r1["total_voxels"] == 2 and r1["frames"] == 1
+    st = dm.status()
+    assert st["lidar_pts"] == 2 and st["include_floor"] is True
+
+    # With floor disabled, floor point must be excluded
+    dm.clear()
+    dm.set_config(include_floor=False)
+    r2 = dm.add_points(pts7, {"x": 0.0, "y": 0.0, "deg": 90.0}, match_q=0.65)
+    assert r2["added_raw"] == 2 and r2["total_voxels"] == 1
+    ply = dm.ply_bytes().decode("ascii")
+    assert "element vertex 1\n" in ply and "210 50 30" in ply
+    print("PASS: DenseCloudManager accumulation, voxel average & floor filter")
+
+
+def test_dense3d_save_load_ply_and_webgl_payload():
+    import math
+    from dense_3d import DenseCloudManager
+
+    with tempfile.TemporaryDirectory() as td:
+        sp = os.path.join(td, "dense_cloud.npz")
+        dm = DenseCloudManager(save_path=sp, voxel_m=0.025)
+        rng = np.random.RandomState(42)
+        pts = np.zeros((200, 7), dtype=np.float32)
+        pts[:, 0] = rng.uniform(-1.0, 1.0, 200)
+        pts[:, 1] = rng.uniform(0.4, 2.5, 200)
+        pts[:, 2] = rng.uniform(0.0, 1.4, 200)
+        pts[:, 4:7] = rng.uniform(30, 230, (200, 3))
+        dm.add_points(
+            pts,
+            {"x": 1.2, "y": 0.8, "deg": 30.0},
+            lidar_ang=np.linspace(-math.pi, math.pi, 36, endpoint=False, dtype=np.float32),
+            lidar_dist=np.full(36, 2.2, dtype=np.float32),
+            match_q=0.66,
+        )
+        dm.save()
+        assert os.path.isfile(sp)
+
+        dm2 = DenseCloudManager(save_path=sp, voxel_m=0.025)
+        assert dm2.load() is True
+        st2 = dm2.status()
+        assert st2["frames"] == 1 and st2["voxels"] == dm.status()["voxels"] and st2["lidar_pts"] == 36
+
+        wp = dm2.webgl_payload(max_pts=1000)
+        assert wp["ok"] is True and wp["n_pts"] == st2["voxels"] and wp["n_lidar"] == 36
+        assert len(wp["pos_b64"]) > 20 and len(wp["col_b64"]) > 20 and len(wp["lid_b64"]) > 20
+        assert len(wp["traj"]) == 1
+
+        ply = dm2.ply_bytes()
+        assert ply.startswith(b"ply\nformat ascii 1.0\n")
+        assert f"element vertex {st2['voxels']}\n".encode("ascii") in ply
+    print("PASS: DenseCloudManager save/load, PLY export & WebGL payload")
+
+
+def test_dense3d_auto_scan_stops_cleanly():
+    import time
+    from dense_3d import DenseCloudManager
+
+    class FakeCam:
+        ok = True
+        def colored_points_3d(self, max_pts=25000):
+            return np.array([[0.0, 1.0, 0.5, 0.0, 100.0, 150.0, 200.0]], dtype=np.float32), 1
+        def status(self):
+            return {"ok": True, "front": 2.0, "cliff": 4.0}
+
+    class FakeEsp:
+        def __init__(self):
+            self.cmds = []
+        def snapshot(self):
+            return {"connected": True}
+        def send(self, cmd):
+            self.cmds.append(cmd)
+            return True, "OK"
+
+    esp = FakeEsp()
+    dm = DenseCloudManager(cam=FakeCam(), esp=esp, voxel_m=0.025)
+    dm.start_auto_scan(mode="pano360")
+    time.sleep(0.18)
+    assert dm.stop_scan() is True or dm.status()["scanning"] is False
+    deadline = time.time() + 2.5
+    while dm.status()["scanning"] and time.time() < deadline:
+        time.sleep(0.05)
+    assert dm.status()["scanning"] is False
+    assert esp.cmds and esp.cmds[-1] == "S", f"Expected final STOP command, got {esp.cmds}"
+    print("PASS: DenseCloudManager auto_scan clean abort & STOP safety")
+
+
 def test_system_monitor():
     mon = SystemMonitor(cache_s=0.1, throttle_s=1.0)
     s = mon.snapshot()
@@ -1109,5 +1210,8 @@ if __name__ == "__main__":
     test_stop_on_qr_sight()
     test_lidar_guard_blind_zone()
     test_gpio_motor_bridge()
+    test_dense3d_accumulate_voxel_and_floor_filter()
+    test_dense3d_save_load_ply_and_webgl_payload()
+    test_dense3d_auto_scan_stops_cleanly()
     test_system_monitor()
     print("ALL_TESTS_PASSED")
