@@ -25,7 +25,7 @@
 | --- | --- |
 | `server.py` | HTTP/MJPEG/API server (`:8090`), `SafetyLoop`, `LidarGuard` (`stop_dist=0.15 m`), `SystemMonitor`, `EspBridge` / `GpioMotorBridge` tanlovi (`--motor-driver`) |
 | `gpio_motors.py` | To‘g‘ridan-to‘g‘ri Pi 4 GPIO (`lgpio`) orqali 2× BTS7960 drayveri (`GPIO 17,27/22,23`, doimiy `LOW`, shoot-through himoyasi, `0.75 s` watchdog, `invert`/`swap`) |
-| `slam_map.py` | 2D (LD19) + 3D (HP60C) Occupancy Grid SLAM, `map_locked`, **360° Global Lokalizatsiya**, `jpeg_3d()` izometrik xarita, `string-pulling` A\*, Stanley CTE, pulsli burilish, `3–15 s` kutib aylanib o‘tish, `O'chirgich` / `Avto-Tozalash` / `Ortga` |
+| `slam_map.py` | 2D (LD19) + 3D (HP60C) Occupancy Grid SLAM, ko‘p xaritalar kutubxonasi (`saved_maps/`), `map_locked`, **360° Global Lokalizatsiya**, `jpeg_3d()` izometrik xarita, `string-pulling` A\*, Stanley CTE, pulsli burilish, `3–15 s` kutib aylanib o‘tish, `O'chirgich` / `Avto-Tozalash` / `Ortga` |
 | `ld19_lidar.py` | Native LD19 `0x54 0x2C` CRC-8 drayveri, 3-nurlik despike (**keshsiz** har aylanishda tozalanadi), VFH va 360° radar JPEG |
 | `depth_cam.py` | HP60C V4L2/OpenCV chuqurlik + RGB drayveri |
 | `perception.py` | 3D pol/to‘siq/chuqurlik/yuqori (`OBSTACLE + HIGH`, `0.08–1.80 m`) ajratish va shovqin filtri |
@@ -45,6 +45,7 @@
 - **Gibrid himoya (`MODE=hybrid`) va `15 sm` bamper to‘xtashi:** `FRONT_BUMPER_OFFSET = 0.25 m` tufayli LD19 masofasi old bamperdan o‘lchanadi (`stop_dist=0.15 m`, `slow_dist=0.45 m`, 3-kadrli median tasdiq).
 - **Keshsiz LD19 360° radar:** aylanishlararo `_ema_bins` olib tashlangan — har bir aylanish yakunida bufer tozalanadi va faqat shu lahzadagi `valid` nuqtalar chiziladi.
 - **2D + 3D SLAM va Xaritani Qulflash (`SAQLANGAN`):** `Saqlash` dan so‘ng xarita `map_locked=True` holatiga o‘tadi va keyingi skanlar `room_map.npz` ni o‘zgartirmaydi (faqat `Xarita Yaratish` yoki `Tozalash` bosilganda ochiladi).
+- **Ko‘p Xaritalar Kutubxonasi (`saved_maps/`):** `+ Yangi Xarita`, `Nom bilan saqlash` va `Tanlash` orqali bir nechta xonani alohida saqlab (har birining o‘z 2D/3D xaritasi va nuqtalari bilan) 1 bosishda almashtirish mumkin; mavjud `room_map.npz` avtomatik `Asosiy xona` ga ko‘chiriladi.
 - **360° Global Lokalizatsiya (`Joyimni Top (360°)`):** tayyor xaritada robot qayerda va qaysi burchakda turganini LD19 2D + HP60C 3D balandlik bo‘yicha avtomatik topadi; xaritada jonli yashil LD19 nuqtalari chiziladi.
 - **3D Izometrik Xarita (`3D Xarita (HP60C)`) & `HP60C 3D Boyitish`:** devorlar, `<0.4 m` / `0.4–0.9 m` / `>0.9 m` HP60C ustunlari, `50×50 sm` robot prizmasi va jonli LD19 halqasi.
 - **To‘g‘ri chiziqli marshrut va aylanib o‘tish:** ochiq yo‘lda 2 nuqtali to‘g‘ri chiziq; to‘siqda `string-pulling` A\*, Stanley CTE va pulsli burilish. Dinamik to‘siqda **`5–10 s` (standart `7 s`, UI da `3–15 s`)** sanab kutadi; yo‘qolmasa vaqtinchalik `_dyn_until` (`25 s` TTL) qatlamiga yozib, zarur bo‘lsa `0.60 s` orqaga chekinib yon tomondan `A*` bilan aylanib o‘tadi.

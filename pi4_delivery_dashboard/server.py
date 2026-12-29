@@ -1575,6 +1575,18 @@ def make_handler(poller, esp, cam4k=None, calib=None, speaker=None, marker_det=N
                         slam.clear()
                     elif action == "save":
                         slam.save()
+                    elif action == "save_as":
+                        rec = slam.save_map_as(data.get("name"))
+                        self._send_json(200, {"ok": True, "map": rec, "slam": slam.status()})
+                        return
+                    elif action == "new_map":
+                        slam.new_map()
+                    elif action == "select_map":
+                        rec = slam.select_map(str(data.get("id", "")))
+                        self._send_json(200, {"ok": True, "map": rec, "slam": slam.status()})
+                        return
+                    elif action == "delete_map":
+                        slam.delete_map(str(data.get("id", "")))
                     elif action == "load":
                         slam.load()
                     elif action == "add_point":

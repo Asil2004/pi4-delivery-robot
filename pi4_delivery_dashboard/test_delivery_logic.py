@@ -955,6 +955,61 @@ def test_gpio_motor_bridge():
     print("PASS: GpioMotorBridge (always-LOW, no shoot-through, invert/swap, SLOW, watchdog, cleanup)")
 
 
+def test_slam_multi_map_library():
+    import json
+    with tempfile.TemporaryDirectory() as td:
+        mp = os.path.join(td, "room_map.npz")
+        wp = os.path.join(td, "map_waypoints.json")
+
+        # Seed legacy room_map.npz + map_waypoints.json directly (pre-library layout)
+        lo0 = np.zeros((400, 400), dtype=np.float32)
+        o30 = np.zeros((400, 400), dtype=np.float32)
+        h30 = np.zeros((400, 400), dtype=np.float32)
+        lo0[180, 180:220] = 2.0
+        o30[190, 190:195] = 2.5
+        np.savez_compressed(mp, log_odds_2d=lo0, obs_3d=o30, height_3d=h30)
+        with open(wp, "w", encoding="utf-8") as f:
+            json.dump({"waypoints": [{"id": "wp_1", "name": "Bekat A", "x": 0.5, "y": 0.5, "yaw": 0.0}], "next_num": 2}, f)
+
+        # Open -> must auto-migrate into saved_maps/asosiy_xona
+        sm = SlamMapper(map_path=mp, wp_path=wp)
+        assert sm.active_map_id == "asosiy_xona", f"Expected asosiy_xona, got {sm.active_map_id}"
+        assert len(sm.list_maps()) == 1 and sm.list_maps()[0]["wp_count"] == 1
+
+        # new_map() must clear working grid & waypoints WITHOUT touching asosiy_xona on disk
+        sm.new_map()
+        assert sm.mode == "mapping" and sm.active_map_id is None and sm.waypoints == []
+        assert len(sm.list_maps()) == 1
+
+        # Build second room and save_map_as("2-xona")
+        sm.has_map = True
+        sm.log_odds_2d[150, 150:200] = 2.2
+        sm.waypoints = [{"id": "wp_2", "name": "Oshxona", "x": 1.0, "y": -0.5, "yaw": 0.0}]
+        rec2 = sm.save_map_as("2-xona")
+        assert rec2["id"] != "asosiy_xona" and rec2["name"] == "2-xona" and rec2["wp_count"] == 1
+        assert len(sm.list_maps()) == 2
+
+        # select_map("asosiy_xona") restores first map and waypoints, locked + reloc armed
+        sm.select_map("asosiy_xona")
+        assert sm.active_map_id == "asosiy_xona" and sm.map_locked is True and sm._need_global_reloc is True
+        assert [w["name"] for w in sm.waypoints] == ["Bekat A"]
+        assert float(sm.log_odds_2d[180, 200]) > 1.0 and float(sm.log_odds_2d[150, 175]) == 0.0
+
+        # Plain save() after new_map() auto-creates a new slot instead of overwriting asosiy_xona
+        sm.new_map()
+        sm.has_map = True
+        sm.log_odds_2d[210, 210:240] = 2.0
+        sm.save()
+        assert sm.active_map_id not in (None, "asosiy_xona", rec2["id"])
+        assert len(sm.list_maps()) == 3
+        auto_id = sm.active_map_id
+
+        # delete_map() removes only targeted map
+        sm.delete_map(auto_id)
+        assert {m["id"] for m in sm.list_maps()} == {"asosiy_xona", rec2["id"]}
+    print("PASS: SLAM multi-map library (auto-migrate, new_map, save_as, select_map, auto-slot save, delete)")
+
+
 def test_system_monitor():
     mon = SystemMonitor(cache_s=0.1, throttle_s=1.0)
     s = mon.snapshot()
@@ -978,6 +1033,7 @@ if __name__ == "__main__":
     test_slam_dynamic_obstacle_wait_and_bypass()
     test_slam_global_relocalization_and_3d_map()
     test_slam_map_erase_clean_and_undo()
+    test_slam_multi_map_library()
     test_hybrid_rgb_3d_fusion()
     test_delivery_fsm_and_safety()
     test_stop_on_qr_sight()

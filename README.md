@@ -10,7 +10,7 @@
 [![SLAM](https://img.shields.io/badge/SLAM-2D%20%2B%203D%20Isometric-10B981)](#asosiy-imkoniyatlar-va-amaliy-foyda)
 [![Reloc](https://img.shields.io/badge/Localization-360%C2%B0%20~209ms-6366F1)](#asosiy-imkoniyatlar-va-amaliy-foyda)
 [![Video](https://img.shields.io/badge/WebRTC-4K%20%2F%20QR-8B5CF6)](#asosiy-imkoniyatlar-va-amaliy-foyda)
-[![Tests](https://img.shields.io/badge/Tests-20%2F20%20Passing-22C55E)](pi4_delivery_dashboard/test_delivery_logic.py)
+[![Tests](https://img.shields.io/badge/Tests-21%2F21%20Passing-22C55E)](pi4_delivery_dashboard/test_delivery_logic.py)
 [![Portal](https://img.shields.io/badge/GitHub%20Pages-Kirish%20Portali-0EA5E9?logo=githubpages&logoColor=white)](https://asil2004.github.io/pi4-delivery-robot/)
 
 </div>
@@ -33,6 +33,7 @@
 | 8 | **Poldagi Dog‘larga Chidamli 5-Zona Ko‘rish** | `FloorVision` 3-qatlamli filtr: HP60C 3D `FLOOR` ustunligi + `3×3` Gaussian blur + `8 px` ketma-ketlik + 1-nurlik V-spike filtri | Poldagi soyalar, yoriqlar va dog‘larni **to‘siq deb adashmaydi**, robot keraksiz to‘xtashlarsiz tez va ishonchli yuradi |
 | 9 | **QR Bekat Yetkazish & Pi 4 Optimizatsiya** | SVG/PNG/A4 QR generator, `stop_on_qr`, `FloorVision`/QR uxlash rejimi, `cv2.setNumThreads(2)`, `ffmpeg 640px / 12 FPS`; `5V PAST` vs `ISSIQ!` | Protsessor yuki **`88% → 46.8%` ga tushgan**, HP60C **`~3 → 7.9 FPS` ga oshgan**; tizim qizimasdan barqaror ishlaydi va devordagi QR bekatni ko‘rib aniq to‘xtaydi |
 | 10 | **To‘g‘ridan-to‘g‘ri Pi 4 GPIO (`lgpio`) BTS7960 Boshqaruvi** | `gpio_motors.py` (`GPIO 17,27/22,23`, `RPWM`/`LPWM`), `auto` / `gpio` / `esp32` rejim, shoot-through blok, `0.75 s` watchdog, `atexit`/`stop()` tozalash va UI `Chap/O'ng teskari`, `Chap↔O'ng` | **ESP32 siz** ham to‘g‘ridan-to‘g‘ri Pi 4 dan motor boshqarish mumkin; buyruq yo‘q paytda barcha pinlar qattiq **`Output LOW (0V)`** da turadi va noto‘g‘ri ulangan motor simini qayta ulamasdan 1 bosishda to‘g‘rilaysiz |
+| 11 | **Ko‘p Xaritalar Kutubxonasi (`saved_maps/`)** | `save_map_as`, `select_map`, `new_map`, `delete_map`, `index.json`; mavjud `room_map.npz` avtomatik `Asosiy xona` ga ko‘chiriladi | Yangi xonani skanerlaganda **eski xarita va bekatlar o‘chib ketmaydi** — istalgan xonani 1 bosishda tanlab, o‘z nuqtalari bilan ishlatasiz |
 
 ---
 
@@ -42,6 +43,7 @@
 
 | Sana | Yangilik / O‘zgarish | Amaliy Foyda va Natija |
 | :--- | :--- | :--- |
+| **2026-12-29** | **Ko‘p xaritalar kutubxonasi (`saved_maps/`, `+ Yangi Xarita`, `Nom bilan saqlash`, `Tanlash`)** | Bir nechta xonani alohida saqlash va 1 bosishda almashtirish (`asosiy_xona` avto-migratsiyasi, alohida `waypoints`, `_list_maps_locked()` deadlock tuzatilishi); oflayn testlar **`21/21 ALL_TESTS_PASSED`** |
 | **2026-12-29** | **PWA (Android / iOS / PC) va planshetlar uchun `qalqon1` IP standarti** | [GitHub Pages portali](https://asil2004.github.io/pi4-delivery-robot/) va Pi 4 paneli uchun maxsus ikonkalar (`192`/`512`/maskable SVG+PNG), `manifest.webmanifest`, oflayn Service Worker va **"Ilovani o‘rnatish (PWA)"** tugmasi qo‘shildi; Android planshetlarda `.local` ishlamasligi sababli `10.240.78.199:8090` standart qilindi |
 | **2026-12-29** | **Doimiy GitHub Pages kirish portali (`docs/index.html`)** | [asil2004.github.io/pi4-delivery-robot](https://asil2004.github.io/pi4-delivery-robot/) orqali IP eslab qolmasdan 1 bosishda `pi4.local:8090`, Tailscale (`100.96.185.127:8090`) va saqlangan LAN IP (`?ip=...&go=1`) ga kirish imkoniyati; motor boshqaruvi xavfsiz shaxsiy tarmoqda qoladi |
 | **2026-12-27** | **Smartfon + GPS + Chiqindi Aniqlash + Telegram Bot (`street_robot/`)** | Mavjud `210×165 mm` 4WD Mecanum korpus uchun Android Chrome PWA (`/robot`), Operator Leaflet xaritasi (`/operator`), Python Relay + SQLite + Telegram `sendPhoto`/`sendLocation` server, Dual-Bridge ESP32-S3 firmvare (BLE asosiy + Wi-Fi HTTPS zaxira), oflayn `IndexedDB` navbat, stol simulyatori va `3 mm` fanera smartfon tutqich DXF qo‘shildi |
@@ -71,7 +73,7 @@
 
 ## Tekshiruv va Test
 
-Barcha asosiy navigatsiya, SLAM, lokalizatsiya, xarita tozalash, GPIO motor himoyasi va ko‘rish mantiqlari motorlarsiz oflayn testlar bilan tekshiriladi (**`20/20 ALL_TESTS_PASSED`**):
+Barcha asosiy navigatsiya, SLAM, ko‘p xaritalar kutubxonasi, lokalizatsiya, xarita tozalash, GPIO motor himoyasi va ko‘rish mantiqlari motorlarsiz oflayn testlar bilan tekshiriladi (**`21/21 ALL_TESTS_PASSED`**):
 
 ```bash
 cd pi4_delivery_dashboard

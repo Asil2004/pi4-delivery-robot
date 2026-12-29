@@ -10,6 +10,7 @@ import heapq
 import json
 import math
 import os
+import re
 import threading
 import time
 
@@ -63,12 +64,19 @@ def _cell_to_world(c, r):
 class SlamMapper:
     """Thread-safe 2D LD19 + 3D HP60C Occupancy Grid SLAM + A* Waypoint Navigator."""
 
-    def __init__(self, lidar=None, depth_cam=None, esp=None, map_path=None, wp_path=None, hz=4.5):
+    def __init__(self, lidar=None, depth_cam=None, esp=None, map_path=None, wp_path=None, maps_dir=None, hz=4.5):
         self.lidar = lidar
         self.depth_cam = depth_cam
         self.esp = esp
         self.map_path = map_path
         self.wp_path = wp_path
+        self.maps_dir = maps_dir or (
+            os.path.join(os.path.dirname(os.path.abspath(self.map_path)), "saved_maps")
+            if self.map_path else None
+        )
+        self.active_map_id = None
+        self.active_map_name = ""
+        self._maps_index = []
         self.period = 1.0 / max(1.0, float(hz))
 
         self.lock = threading.Lock()
@@ -156,6 +164,10 @@ class SlamMapper:
                 self._load_waypoints()
             except Exception:
                 pass
+        try:
+            self._init_map_library()
+        except Exception:
+            pass
 
     # ------------------------------------------------------------ threading
     def start(self):
@@ -270,9 +282,297 @@ class SlamMapper:
             self._map_seq += 1
             self._cache_seq = -1
 
-    def save(self):
+    @staticmethod
+    def _slugify_map_id(name):
+        s = re.sub(r"[^a-z0-9]+", "_", str(name or "").strip().lower()).strip("_")
+        return (s[:32] or "xarita")
+
+    def _map_files(self, map_id):
+        return (
+            os.path.join(self.maps_dir, f"{map_id}.npz"),
+            os.path.join(self.maps_dir, f"{map_id}.waypoints.json"),
+        )
+
+    def _index_path(self):
+        return os.path.join(self.maps_dir, "index.json")
+
+    def _write_npz(self, path, lo, o3, h3):
+        tmp = path + ".tmp"
+        with open(tmp, "wb") as f:
+            np.savez_compressed(f, log_odds_2d=lo, obs_3d=o3, height_3d=h3)
+        os.replace(tmp, path)
+
+    def _write_wp_file(self, path, payload):
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+
+    def _wp_payload_locked(self):
+        return {
+            "robot_size_m": [ROBOT_W, ROBOT_L],
+            "pose": [round(self.px, 3), round(self.py, 3), round(self.th, 4)],
+            "waypoints": [dict(w) for w in self.waypoints],
+            "next_num": self._next_wp_num,
+        }
+
+    def _save_index(self):
+        if not self.maps_dir:
+            return
+        os.makedirs(self.maps_dir, exist_ok=True)
+        with self.lock:
+            payload = {
+                "active_id": self.active_map_id,
+                "maps": [dict(m) for m in self._maps_index],
+            }
+        self._write_wp_file(self._index_path(), payload)
+
+    def _load_index(self):
+        if not self.maps_dir:
+            return
+        ip = self._index_path()
+        if not os.path.exists(ip):
+            return
+        with open(ip, encoding="utf-8") as f:
+            d = json.load(f)
+        if not isinstance(d, dict):
+            return
+        maps = d.get("maps") or []
+        valid = []
+        for m in maps:
+            if not isinstance(m, dict) or not m.get("id"):
+                continue
+            npz_p, _ = self._map_files(m["id"])
+            if os.path.exists(npz_p):
+                valid.append(dict(m))
+        active_id = d.get("active_id")
+        active_name = ""
+        if active_id:
+            hit = next((m for m in valid if m["id"] == active_id), None)
+            if hit:
+                active_name = str(hit.get("name") or active_id)
+            else:
+                active_id = None
+        with self.lock:
+            self._maps_index = valid
+            self.active_map_id = active_id
+            self.active_map_name = active_name
+
+    def _init_map_library(self):
+        if not self.maps_dir:
+            return
+        os.makedirs(self.maps_dir, exist_ok=True)
+        self._load_index()
+        with self.lock:
+            need_migrate = (not self._maps_index) and self.has_map
+        if need_migrate:
+            mid = "asosiy_xona"
+            name = "Asosiy xona"
+            npz_p, wp_p = self._map_files(mid)
+            with self.lock:
+                lo = self.log_odds_2d.copy()
+                o3 = self.obs_3d.copy()
+                h3 = self.height_3d.copy()
+                wp_payload = self._wp_payload_locked()
+                occ2d = int(np.count_nonzero(lo > 0.75))
+                occ3d = int(np.count_nonzero(o3 > 1.35))
+                rec = {
+                    "id": mid,
+                    "name": name,
+                    "updated_at": round(time.time(), 1),
+                    "cells_2d": occ2d,
+                    "cells_3d": occ3d,
+                    "wp_count": len(wp_payload["waypoints"]),
+                }
+            self._write_npz(npz_p, lo, o3, h3)
+            self._write_wp_file(wp_p, wp_payload)
+            with self.lock:
+                self._maps_index = [rec]
+                self.active_map_id = mid
+                self.active_map_name = name
+            self._save_index()
+
+    def _next_auto_map_name_locked(self):
+        existing = {str(m.get("name", "")).strip().lower() for m in self._maps_index}
+        n = len(self._maps_index) + 1
+        while f"xarita {n}" in existing:
+            n += 1
+        return f"Xarita {n}"
+
+    def _unique_map_id_locked(self, name):
+        base = self._slugify_map_id(name)
+        existing_ids = {m["id"] for m in self._maps_index}
+        if base not in existing_ids:
+            return base
+        n = 2
+        while f"{base}_{n}" in existing_ids:
+            n += 1
+        return f"{base}_{n}"
+
+    def _list_maps_locked(self):
+        items = [
+            dict(m, active=(m["id"] == self.active_map_id))
+            for m in self._maps_index
+        ]
+        items.sort(key=lambda x: float(x.get("updated_at") or 0.0), reverse=True)
+        return items
+
+    def list_maps(self):
+        with self.lock:
+            return self._list_maps_locked()
+
+    def save_map_as(self, name=None):
+        with self.lock:
+            if not self.has_map:
+                raise ValueError("Saqlash uchun avval xarita skanerlang")
+            clean_name = str(name or "").strip()[:32]
+            if not clean_name:
+                clean_name = self._next_auto_map_name_locked()
+            reuse_id = None
+            if self.active_map_id:
+                cur = next((m for m in self._maps_index if m["id"] == self.active_map_id), None)
+                if cur and str(cur.get("name", "")).strip().lower() == clean_name.lower():
+                    reuse_id = self.active_map_id
+            mid = reuse_id or self._unique_map_id_locked(clean_name)
+
+            self.mode = "localize"
+            self.map_locked = True
+            self._still_scans = 0
+            self._dyn_until.fill(0.0)
+            self._map_seq += 1
+            self._cache_seq = -1
+            lo = self.log_odds_2d.copy()
+            o3 = self.obs_3d.copy()
+            h3 = self.height_3d.copy()
+            wp_payload = self._wp_payload_locked()
+            rec = {
+                "id": mid,
+                "name": clean_name,
+                "updated_at": round(time.time(), 1),
+                "cells_2d": int(np.count_nonzero(lo > 0.75)),
+                "cells_3d": int(np.count_nonzero(o3 > 1.35)),
+                "wp_count": len(wp_payload["waypoints"]),
+            }
+
+        if self.maps_dir:
+            os.makedirs(self.maps_dir, exist_ok=True)
+            npz_p, wp_p = self._map_files(mid)
+            self._write_npz(npz_p, lo, o3, h3)
+            self._write_wp_file(wp_p, wp_payload)
         if self.map_path:
-            tmp = self.map_path + ".tmp"
+            self._write_npz(self.map_path, lo, o3, h3)
+        if self.wp_path:
+            self._write_wp_file(self.wp_path, wp_payload)
+
+        with self.lock:
+            self._maps_index = [m for m in self._maps_index if m["id"] != mid] + [rec]
+            self.active_map_id = mid
+            self.active_map_name = clean_name
+        self._save_index()
+        return dict(rec, active=True)
+
+    def select_map(self, map_id):
+        map_id = str(map_id or "").strip()
+        if not self.maps_dir or not map_id:
+            raise ValueError("Xarita ID topilmadi")
+        npz_p, wp_p = self._map_files(map_id)
+        if not os.path.exists(npz_p):
+            raise ValueError("Xarita fayli topilmadi: " + map_id)
+        with self.lock:
+            rec = next((dict(m) for m in self._maps_index if m["id"] == map_id), None)
+        if rec is None:
+            raise ValueError("Xarita ro'yxatda topilmadi: " + map_id)
+
+        self.stop_nav("Xarita almashtirildi")
+        d = np.load(npz_p)
+        lo = d["log_odds_2d"].astype(np.float32)
+        o3 = d["obs_3d"].astype(np.float32) if "obs_3d" in d else np.zeros_like(lo)
+        h3 = d["height_3d"].astype(np.float32) if "height_3d" in d else np.zeros_like(lo)
+
+        wps = []
+        next_num = 1
+        pose = (0.0, 0.0, 0.0)
+        if os.path.exists(wp_p):
+            try:
+                with open(wp_p, encoding="utf-8") as f:
+                    wd = json.load(f)
+                wps = [w for w in (wd.get("waypoints") or []) if isinstance(w, dict) and "x" in w and "y" in w]
+                next_num = int(wd.get("next_num", len(wps) + 1))
+                p = wd.get("pose")
+                if isinstance(p, list) and len(p) == 3:
+                    pose = (float(p[0]), float(p[1]), float(p[2]))
+            except Exception:
+                wps = []
+
+        with self.lock:
+            self.log_odds_2d = lo
+            self.obs_3d = o3
+            self.height_3d = h3
+            self._dyn_until.fill(0.0)
+            self._score_dirty = True
+            self.has_map = bool(np.any(lo > 0.5))
+            self.mode = "localize" if self.has_map else "idle"
+            self.map_locked = self.has_map
+            self.localized = False
+            self._need_global_reloc = self.has_map
+            self._low_q_streak = 0
+            self._still_scans = 0
+            self.waypoints = wps
+            self._next_wp_num = next_num
+            self.px, self.py, self.th = pose
+            self.trail.clear()
+            self._undo_stack.clear()
+            self.active_map_id = map_id
+            self.active_map_name = str(rec.get("name") or map_id)
+            self._map_seq += 1
+            self._cache_seq = -1
+            self._cache_3d_seq = -1
+            wp_payload = self._wp_payload_locked()
+
+        if self.map_path:
+            self._write_npz(self.map_path, lo, o3, h3)
+        if self.wp_path:
+            self._write_wp_file(self.wp_path, wp_payload)
+        self._save_index()
+        return dict(rec, active=True)
+
+    def new_map(self):
+        self.stop_nav("Yangi xarita boshlandi")
+        self.clear()
+        with self.lock:
+            self.waypoints = []
+            self._next_wp_num = 1
+            self.active_map_id = None
+            self.active_map_name = ""
+            self._map_seq += 1
+            self._cache_seq = -1
+            self._cache_3d_seq = -1
+        self.start_mapping()
+
+    def delete_map(self, map_id):
+        map_id = str(map_id or "").strip()
+        if not self.maps_dir or not map_id:
+            raise ValueError("Xarita ID topilmadi")
+        npz_p, wp_p = self._map_files(map_id)
+        for p in (npz_p, wp_p):
+            if os.path.exists(p):
+                os.remove(p)
+        with self.lock:
+            self._maps_index = [m for m in self._maps_index if m["id"] != map_id]
+            if self.active_map_id == map_id:
+                self.active_map_id = None
+                self.active_map_name = ""
+            self._map_seq += 1
+        self._save_index()
+
+    def save(self):
+        if self.maps_dir and self.has_map:
+            if self.active_map_id:
+                self.save_map_as(self.active_map_name)
+                return
+            self.save_map_as("")
+            return
+        if self.map_path:
             with self.lock:
                 if self.has_map:
                     self.mode = "localize"
@@ -284,9 +584,7 @@ class SlamMapper:
                 lo = self.log_odds_2d.copy()
                 o3 = self.obs_3d.copy()
                 h3 = self.height_3d.copy()
-            with open(tmp, "wb") as f:
-                np.savez_compressed(f, log_odds_2d=lo, obs_3d=o3, height_3d=h3)
-            os.replace(tmp, self.map_path)
+            self._write_npz(self.map_path, lo, o3, h3)
         self._save_waypoints()
 
     def load(self):
@@ -312,19 +610,27 @@ class SlamMapper:
         self._load_waypoints()
 
     def _save_waypoints(self):
-        if not self.wp_path:
+        if not self.wp_path and not (self.maps_dir and self.active_map_id):
             return
         with self.lock:
-            payload = {
-                "robot_size_m": [ROBOT_W, ROBOT_L],
-                "pose": [round(self.px, 3), round(self.py, 3), round(self.th, 4)],
-                "waypoints": list(self.waypoints),
-                "next_num": self._next_wp_num,
-            }
-        tmp = self.wp_path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, self.wp_path)
+            payload = self._wp_payload_locked()
+            active_id = self.active_map_id
+        if self.wp_path:
+            self._write_wp_file(self.wp_path, payload)
+        if self.maps_dir and active_id:
+            os.makedirs(self.maps_dir, exist_ok=True)
+            _, wp_p = self._map_files(active_id)
+            self._write_wp_file(wp_p, payload)
+            changed = False
+            with self.lock:
+                for m in self._maps_index:
+                    if m["id"] == active_id:
+                        m["wp_count"] = len(payload["waypoints"])
+                        m["updated_at"] = round(time.time(), 1)
+                        changed = True
+                        break
+            if changed:
+                self._save_index()
 
     def _load_waypoints(self):
         if not self.wp_path or not os.path.exists(self.wp_path):
@@ -1531,6 +1837,9 @@ class SlamMapper:
                 "blocked_sec": round(time.time() - self._block_since, 1) if self._block_since else 0.0,
                 "bypassing": self._bypass_active,
                 "undo_count": len(self._undo_stack),
+                "active_map_id": self.active_map_id,
+                "active_map_name": self.active_map_name,
+                "saved_maps": self._list_maps_locked(),
                 "seq": self._map_seq,
             }
 

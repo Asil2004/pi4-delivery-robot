@@ -777,6 +777,19 @@
 
       <div class="card">
         <div class="row between">
+          <strong style="font-size:13px">Saqlangan Xaritalar</strong>
+          <span id="slamActiveMapPill" class="state-pill">IDLE</span>
+        </div>
+        <div class="row" style="align-items:flex-end">
+          <label class="fld">Xarita nomi<input id="slamMapName" type="text" placeholder="Masalan: 2-xona" maxlength="32"></label>
+          <button class="btn sm green" onclick="saveSlamMapAs()">Nom bilan saqlash</button>
+          <button class="btn sm active" onclick="startNewSlamMap()">+ Yangi Xarita</button>
+        </div>
+        <div id="slamMapList" style="display:flex;flex-direction:column;gap:5px"></div>
+      </div>
+
+      <div class="card">
+        <div class="row between">
           <strong style="font-size:13px">Tashish Nuqtalari (A* · 50×50 sm)</strong>
           <span id="slamNavPill" class="state-pill">IDLE</span>
         </div>
@@ -987,6 +1000,7 @@ let slamCfgInit = false;
 let slamRouteQueue = [];
 let slamWpsCache = [];
 let lastSlamWpsSig = "";
+let lastSlamMapsSig = "";
 let lastCam4kReady = null;
 let lastDepthOk = null;
 let lastVisOk = null;
@@ -1791,7 +1805,31 @@ async function slamAction(action, extra) {
   else if (res.ok && action === "enrich_3d") appendLog("HP60C 3D boyitish: " + (extra && extra.enabled ? "Yoqiq" : "O'chiq"));
   else if (res.ok && action === "clean_noise" && res.clean) appendLog(`Shovqin tozalandi: 2D=${res.clean.removed_2d}, 3D=${res.clean.removed_3d}`);
   else if (res.ok && action === "undo") appendLog("Oxirgi o'zgartirish qaytarildi");
+  else if (res.ok && action === "save_as" && res.map) appendLog("Xarita saqlandi: " + res.map.name);
+  else if (res.ok && action === "select_map" && res.map) appendLog("Xarita tanlandi: " + res.map.name);
+  else if (res.ok && action === "new_map") appendLog("Yangi xarita skanerlash boshlandi (eskisi saqlangan)");
+  else if (res.ok && action === "delete_map") appendLog("Xarita o'chirildi");
   return res;
+}
+async function saveSlamMapAs() {
+  const inp = document.getElementById("slamMapName");
+  const nm = inp ? inp.value.trim() : "";
+  const res = await slamAction("save_as", { name: nm });
+  if (res.ok && inp) inp.value = "";
+}
+async function startNewSlamMap() {
+  slamRouteQueue = [];
+  renderSlamRoute();
+  await slamAction("new_map");
+}
+async function selectSlamMap(id, name) {
+  slamRouteQueue = [];
+  renderSlamRoute();
+  await slamAction("select_map", { id });
+}
+async function deleteSlamMap(id, name) {
+  if (!confirm(`"${name}" xaritasini o'chirishni xohlaysizmi?`)) return;
+  await slamAction("delete_map", { id });
 }
 function toggleSlamErase() {
   slamEraseMode = !slamEraseMode;
@@ -1895,6 +1933,45 @@ function renderSlam(s) {
   }
   nh.textContent = s.nav_hint || "Tayyor";
   document.getElementById("btnSlamConfirm").style.display = s.nav_state === "ARRIVED_WAIT" ? "flex" : "none";
+
+  const amp = document.getElementById("slamActiveMapPill");
+  if (amp) {
+    if (s.active_map_name) {
+      amp.textContent = s.active_map_name;
+      amp.className = "state-pill ok";
+    } else if (s.has_map || s.mode === "mapping") {
+      amp.textContent = "Yangi (saqlanmagan)";
+      amp.className = "state-pill warn";
+    } else {
+      amp.textContent = "TANLANMAGAN";
+      amp.className = "state-pill";
+    }
+  }
+  const smList = s.saved_maps || [];
+  const mSig = JSON.stringify(smList.map(m => [m.id, m.name, m.cells_2d, m.cells_3d, m.wp_count, m.active]));
+  const mEl = document.getElementById("slamMapList");
+  if (mEl && mSig !== lastSlamMapsSig) {
+    lastSlamMapsSig = mSig;
+    if (!smList.length) {
+      mEl.innerHTML = `<span style="color:var(--muted);font-size:11.5px">Hali saqlangan xarita yo'q</span>`;
+    } else {
+      mEl.innerHTML = smList.map(m => {
+        const idEsc = escHtml(m.id);
+        const nmEsc = escHtml(m.name);
+        const idJs = JSON.stringify(String(m.id));
+        const nmJs = JSON.stringify(String(m.name));
+        return `<div class="st-row">` +
+          `<span><strong>${nmEsc}</strong>` +
+          (m.active ? ` <span class="state-pill ok" style="margin-left:4px;font-size:10px;padding:1px 6px">FAOL</span>` : ``) +
+          ` <small style="color:var(--muted)">2D:${m.cells_2d || 0} / 3D:${m.cells_3d || 0} · ${m.wp_count || 0} nuqta</small></span>` +
+          `<span class="row" style="gap:4px">` +
+          `<button class="btn sm ${m.active ? "active" : "green"}" onclick='selectSlamMap(${idJs}, ${nmJs})'>Tanlash</button>` +
+          `<button class="btn sm red" onclick='deleteSlamMap(${idJs}, ${nmJs})'>×</button>` +
+          `</span></div>`;
+      }).join("");
+    }
+  }
+
   const wps = s.waypoints || [];
   const sig = JSON.stringify(wps);
   if (sig !== lastSlamWpsSig) {
