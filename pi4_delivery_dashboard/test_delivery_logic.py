@@ -1014,31 +1014,69 @@ def test_slam_multi_map_library():
     print("PASS: SLAM multi-map library (auto-migrate, legacy 400x400 pad, new_map, save_as, select_map, delete)")
 
 
-def test_slam_large_area_60x60m():
+def test_slam_large_area_100x100m_and_realistic_rgb():
     from slam_map import GRID_SIZE, RES, ORIGIN
-    assert GRID_SIZE * RES >= 60.0, f"Expected >=60m map span, got {GRID_SIZE * RES}"
-    sm = SlamMapper()
-    sm.has_map = True
-    sm.px, sm.py, sm.th = 22.0, -22.0, 0.0
-    angs = np.linspace(-np.pi, np.pi, 180, endpoint=False).astype(np.float32)
-    keep = np.abs(angs) > 0.45   # leave north doorway open toward (22, -10)
-    angs = angs[keep]
-    dists = np.full(angs.size, 3.0, dtype=np.float32)
-    rx = dists * np.sin(angs)
-    ry = dists * np.cos(angs)
-    with sm.lock:
-        sm._integrate_2d(22.0, -22.0, 0.0, rx, ry)
-    # South wall at (22, -25) -> c=ORIGIN+440, r=ORIGIN+500
-    assert float(sm.log_odds_2d[ORIGIN + 500, ORIGIN + 440]) > 0.5, "Far 22m wall not mapped!"
-    st = sm.status()
-    assert st["map_size_m"] == 60.0
-    jpg, _ = sm.jpeg()
-    assert jpg is not None and jpg[:2] == b"\xff\xd8" and jpg[-2:] == b"\xff\xd9"
-    xmin, xmax, ymin, ymax = sm._view_bounds
-    assert xmin > 10.0 and ymax < -10.0, f"Viewport not centered on far area: {sm._view_bounds}"
-    path = sm.plan_path(22.0, -10.0)
-    assert len(path) >= 2, "Long-range plan_path failed!"
-    print(f"PASS: SLAM 60x60m large-area mapping (bounds={[round(v, 1) for v in sm._view_bounds]}, path_pts={len(path)})")
+    from perception import Perception, FLOOR, OBSTACLE
+
+    assert GRID_SIZE * RES == 100.0, f"Expected 100m map span, got {GRID_SIZE * RES}"
+    assert Ld19Lidar().max_range == 12.0, f"Expected default LD19 max_range=12.0, got {Ld19Lidar().max_range}"
+
+    with tempfile.TemporaryDirectory() as td:
+        mp = os.path.join(td, "room_map.npz")
+        wp = os.path.join(td, "map_waypoints.json")
+        sm = SlamMapper(map_path=mp, wp_path=wp)
+        sm.has_map = True
+        sm.px, sm.py, sm.th = 36.0, -36.0, 0.0
+        angs = np.linspace(-np.pi, np.pi, 180, endpoint=False).astype(np.float32)
+        keep = np.abs(angs) > 0.45   # leave north doorway open toward (36, -16)
+        angs = angs[keep]
+        dists = np.full(angs.size, 11.0, dtype=np.float32)
+        rx = dists * np.sin(angs)
+        ry = dists * np.cos(angs)
+        with sm.lock:
+            sm._integrate_2d(36.0, -36.0, 0.0, rx, ry)
+        # South wall at (36, -47) -> c=ORIGIN+720, r=ORIGIN+940 (beyond old 60x60m ±30m limit!)
+        assert float(sm.log_odds_2d[ORIGIN + 940, ORIGIN + 720]) > 0.5, "Far 36m+11m wall not mapped!"
+        st = sm.status()
+        assert st["map_size_m"] == 100.0 and st["realistic_rgb"] is True
+
+        # Test Perception.colored_points_3d()
+        per = Perception()
+        per.labels = np.zeros((120, 160), dtype=np.uint8)
+        per.x = np.linspace(-0.8, 0.8, 160, dtype=np.float32)[None, :].repeat(120, axis=0)
+        per.fwd = np.full((120, 160), 1.5, dtype=np.float32)
+        per.h = np.full((120, 160), 0.0, dtype=np.float32)
+        per.labels[70:100, 50:110] = FLOOR
+        per.labels[35:65, 65:95] = OBSTACLE
+        per.h[35:65, 65:95] = 0.55
+        bgr = np.zeros((240, 320, 3), dtype=np.uint8)
+        bgr[:, :] = (40, 180, 90)        # green floor tint
+        bgr[70:130, 130:190] = (30, 60, 220)  # red obstacle
+        cpts = per.colored_points_3d(bgr, color_fx=443.6, max_pts=400)
+        assert cpts.ndim == 2 and cpts.shape[1] == 7 and cpts.shape[0] > 50, f"Bad colored_points_3d shape: {cpts.shape}"
+
+        with sm.lock:
+            sm._integrate_color_3d(36.0, -36.0, 0.0, cpts)
+            sm._map_seq += 1
+        assert sm.status()["cells_rgb"] > 10, "RGB cells should be populated!"
+
+        # Persist & reload color layers
+        rec = sm.save_map_as("katta_zal")
+        sm.new_map()
+        assert sm.status()["cells_rgb"] == 0
+        sm.select_map(rec["id"])
+        assert sm.status()["cells_rgb"] > 10, "RGB texture must persist across save/select!"
+
+        jpg2d, _ = sm.jpeg()
+        jpg3d, _ = sm.jpeg_3d()
+        assert jpg2d is not None and jpg2d[:2] == b"\xff\xd8" and jpg2d[-2:] == b"\xff\xd9"
+        assert jpg3d is not None and jpg3d[:2] == b"\xff\xd8" and jpg3d[-2:] == b"\xff\xd9"
+        xmin, xmax, ymin, ymax = sm._view_bounds
+        assert xmin > 15.0 and ymax < -15.0, f"Viewport not centered on far area: {sm._view_bounds}"
+
+        path = sm.plan_path(36.0, -16.0)
+        assert len(path) >= 2, "Long-range plan_path failed!"
+    print(f"PASS: SLAM 100x100m, 12m LD19 & HP60C RGB texture (rgb_cells={st['cells_rgb'] if False else len(cpts)}, bounds={[round(v, 1) for v in sm._view_bounds]})")
 
 
 def test_system_monitor():
@@ -1065,7 +1103,7 @@ if __name__ == "__main__":
     test_slam_global_relocalization_and_3d_map()
     test_slam_map_erase_clean_and_undo()
     test_slam_multi_map_library()
-    test_slam_large_area_60x60m()
+    test_slam_large_area_100x100m_and_realistic_rgb()
     test_hybrid_rgb_3d_fusion()
     test_delivery_fsm_and_safety()
     test_stop_on_qr_sight()

@@ -21,9 +21,9 @@ try:
 except ImportError:          # pragma: no cover
     cv2 = None
 
-GRID_SIZE = 1200
-RES = 0.05                 # 5 sm / katak -> 60 × 60 m xarita (-30..+30 m)
-ORIGIN = GRID_SIZE // 2    # (600, 600) -> (0.0, 0.0) m
+GRID_SIZE = 2000
+RES = 0.05                 # 5 sm / katak -> 100 × 100 m xarita (-50..+50 m)
+ORIGIN = GRID_SIZE // 2    # (1000, 1000) -> (0.0, 0.0) m
 ROBOT_W = 0.50
 ROBOT_L = 0.50
 INFLATE_M = 0.38           # 50×50 sm robot diagonali yarim (0.354 m) + zaxira
@@ -62,11 +62,18 @@ def _cell_to_world(c, r):
 
 
 def _fit_grid_array(arr, dtype=np.float32):
-    """Legacy (masalan 400×400) yoki kattaroq gridni markaz bo'yicha (GRID_SIZE, GRID_SIZE) ga moslashtiradi."""
+    """Legacy (masalan 400×400 / 1200×1200) yoki kattaroq 2D/3D gridni markaz bo'yicha (GRID_SIZE, GRID_SIZE[, C]) ga moslashtiradi."""
     a = np.asarray(arr, dtype=dtype)
-    if a.shape == (GRID_SIZE, GRID_SIZE):
+    if a.ndim == 2:
+        if a.shape == (GRID_SIZE, GRID_SIZE):
+            return a
+        out = np.zeros((GRID_SIZE, GRID_SIZE), dtype=dtype)
+    elif a.ndim == 3:
+        if a.shape[0] == GRID_SIZE and a.shape[1] == GRID_SIZE:
+            return a
+        out = np.zeros((GRID_SIZE, GRID_SIZE, a.shape[2]), dtype=dtype)
+    else:
         return a
-    out = np.zeros((GRID_SIZE, GRID_SIZE), dtype=dtype)
     sh, sw = a.shape[:2]
     ch = min(sh, GRID_SIZE)
     cw = min(sw, GRID_SIZE)
@@ -100,16 +107,25 @@ class SlamMapper:
         self.running = False
         self._thread = None
 
-        # Occupancy layers
+        # Occupancy layers & realistic HP60C RGB texture layers
         self.log_odds_2d = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
         self.obs_3d = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
         self.height_3d = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
+        self.color_bgr = np.zeros((GRID_SIZE, GRID_SIZE, 3), dtype=np.uint8)
+        self.has_color = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.uint8)
         self._dyn_until = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float64)
         self._score_field = None
         self._sf_coarse = None
         self._sf_3d = None
         self._wall_hard = None
+        self._sf_dirty_bbox = None
+        self._sf3_dirty_bbox = None
         self._score_dirty = True
+        self._counts_seq = -999
+        self._cells_2d = 0
+        self._cells_3d = 0
+        self._cells_free = 0
+        self._cells_rgb = 0
 
         # Pose (x, y in meters, th in radians; 0 = +y, +th clockwise)
         self.px = 0.0
@@ -119,6 +135,7 @@ class SlamMapper:
         self.map_locked = False
         self.localized = False
         self.enrich_3d = False
+        self.realistic_rgb = True
         self._need_global_reloc = False
         self._low_q_streak = 0
         self._last_check_t = 0.0
@@ -221,18 +238,27 @@ class SlamMapper:
                         if esp_moving:
                             self._still_since = t0
                         hp_pts = None
-                        if (not esp_rotating) and (not esp_moving) and (t0 - self._still_since) >= 0.45:
+                        hp_col_pts = None
+                        with self.lock:
+                            want_hp = ((mode == "mapping") or self.enrich_3d)
+                        if want_hp and (not esp_rotating) and (not esp_moving) and (t0 - self._still_since) >= 0.45:
                             if self.depth_cam is not None and self.depth_cam.ok:
-                                pts, hseq = self.depth_cam.obstacle_points_3d(max_pts=300)
-                                if hseq != self.last_hp_seq and pts.size > 0:
-                                    self.last_hp_seq = hseq
-                                    hp_pts = pts
+                                if hasattr(self.depth_cam, "colored_points_3d"):
+                                    cpts, hseq = self.depth_cam.colored_points_3d(max_pts=600)
+                                    if hseq != self.last_hp_seq and cpts.size > 0:
+                                        self.last_hp_seq = hseq
+                                        hp_col_pts = cpts
+                                else:
+                                    pts, hseq = self.depth_cam.obstacle_points_3d(max_pts=300)
+                                    if hseq != self.last_hp_seq and pts.size > 0:
+                                        self.last_hp_seq = hseq
+                                        hp_pts = pts
                         with self.lock:
                             need_reloc = (mode == "localize" and self.has_map and self._need_global_reloc)
                         if need_reloc and angs.size >= 16:
                             self.relocalize(angs, dists, hp_pts_3d=hp_pts)
                         else:
-                            self.update_scan(angs, dists, hp_pts_3d=hp_pts, esp_moving=esp_moving, esp_rotating=esp_rotating, now=t0)
+                            self.update_scan(angs, dists, hp_pts_3d=hp_pts, hp_color_pts=hp_col_pts, esp_moving=esp_moving, esp_rotating=esp_rotating, now=t0)
             except Exception:
                 pass
             dt = time.time() - t0
@@ -260,12 +286,17 @@ class SlamMapper:
             self.log_odds_2d.fill(0.0)
             self.obs_3d.fill(0.0)
             self.height_3d.fill(0.0)
+            self.color_bgr.fill(0)
+            self.has_color.fill(0)
             self._dyn_until.fill(0.0)
             self._score_field = None
             self._sf_coarse = None
             self._sf_3d = None
             self._wall_hard = None
+            self._sf_dirty_bbox = None
+            self._sf3_dirty_bbox = None
             self._score_dirty = True
+            self._counts_seq = -999
             self.px = self.py = self.th = 0.0
             self.has_map = False
             self.map_locked = False
@@ -313,10 +344,13 @@ class SlamMapper:
     def _index_path(self):
         return os.path.join(self.maps_dir, "index.json")
 
-    def _write_npz(self, path, lo, o3, h3):
+    def _write_npz(self, path, lo, o3, h3, col=None, hcol=None):
         tmp = path + ".tmp"
         with open(tmp, "wb") as f:
-            np.savez_compressed(f, log_odds_2d=lo, obs_3d=o3, height_3d=h3)
+            if col is not None and hcol is not None:
+                np.savez_compressed(f, log_odds_2d=lo, obs_3d=o3, height_3d=h3, color_bgr=col, has_color=hcol)
+            else:
+                np.savez_compressed(f, log_odds_2d=lo, obs_3d=o3, height_3d=h3)
         os.replace(tmp, path)
 
     def _write_wp_file(self, path, payload):
@@ -390,6 +424,8 @@ class SlamMapper:
                 lo = self.log_odds_2d.copy()
                 o3 = self.obs_3d.copy()
                 h3 = self.height_3d.copy()
+                col = self.color_bgr.copy()
+                hcol = self.has_color.copy()
                 wp_payload = self._wp_payload_locked()
                 occ2d = int(np.count_nonzero(lo > 0.75))
                 occ3d = int(np.count_nonzero(o3 > 1.35))
@@ -401,7 +437,7 @@ class SlamMapper:
                     "cells_3d": occ3d,
                     "wp_count": len(wp_payload["waypoints"]),
                 }
-            self._write_npz(npz_p, lo, o3, h3)
+            self._write_npz(npz_p, lo, o3, h3, col, hcol)
             self._write_wp_file(wp_p, wp_payload)
             with self.lock:
                 self._maps_index = [rec]
@@ -461,6 +497,8 @@ class SlamMapper:
             lo = self.log_odds_2d.copy()
             o3 = self.obs_3d.copy()
             h3 = self.height_3d.copy()
+            col = self.color_bgr.copy()
+            hcol = self.has_color.copy()
             wp_payload = self._wp_payload_locked()
             rec = {
                 "id": mid,
@@ -474,10 +512,10 @@ class SlamMapper:
         if self.maps_dir:
             os.makedirs(self.maps_dir, exist_ok=True)
             npz_p, wp_p = self._map_files(mid)
-            self._write_npz(npz_p, lo, o3, h3)
+            self._write_npz(npz_p, lo, o3, h3, col, hcol)
             self._write_wp_file(wp_p, wp_payload)
         if self.map_path:
-            self._write_npz(self.map_path, lo, o3, h3)
+            self._write_npz(self.map_path, lo, o3, h3, col, hcol)
         if self.wp_path:
             self._write_wp_file(self.wp_path, wp_payload)
 
@@ -505,6 +543,8 @@ class SlamMapper:
         lo = _fit_grid_array(d["log_odds_2d"], np.float32)
         o3 = _fit_grid_array(d["obs_3d"], np.float32) if "obs_3d" in d else np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
         h3 = _fit_grid_array(d["height_3d"], np.float32) if "height_3d" in d else np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
+        col = _fit_grid_array(d["color_bgr"], np.uint8) if "color_bgr" in d else np.zeros((GRID_SIZE, GRID_SIZE, 3), dtype=np.uint8)
+        hcol = _fit_grid_array(d["has_color"], np.uint8) if "has_color" in d else np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.uint8)
 
         wps = []
         next_num = 1
@@ -525,8 +565,11 @@ class SlamMapper:
             self.log_odds_2d = lo
             self.obs_3d = o3
             self.height_3d = h3
+            self.color_bgr = col
+            self.has_color = hcol
             self._dyn_until.fill(0.0)
             self._score_dirty = True
+            self._counts_seq = -999
             self.has_map = bool(np.any(lo > 0.5))
             self.mode = "localize" if self.has_map else "idle"
             self.map_locked = self.has_map
@@ -547,7 +590,7 @@ class SlamMapper:
             wp_payload = self._wp_payload_locked()
 
         if self.map_path:
-            self._write_npz(self.map_path, lo, o3, h3)
+            self._write_npz(self.map_path, lo, o3, h3, col, hcol)
         if self.wp_path:
             self._write_wp_file(self.wp_path, wp_payload)
         self._save_index()
@@ -601,7 +644,9 @@ class SlamMapper:
                 lo = self.log_odds_2d.copy()
                 o3 = self.obs_3d.copy()
                 h3 = self.height_3d.copy()
-            self._write_npz(self.map_path, lo, o3, h3)
+                col = self.color_bgr.copy()
+                hcol = self.has_color.copy()
+            self._write_npz(self.map_path, lo, o3, h3, col, hcol)
         self._save_waypoints()
 
     def load(self):
@@ -611,7 +656,10 @@ class SlamMapper:
                 self.log_odds_2d = _fit_grid_array(d["log_odds_2d"], np.float32)
                 self.obs_3d = _fit_grid_array(d["obs_3d"], np.float32) if "obs_3d" in d else np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
                 self.height_3d = _fit_grid_array(d["height_3d"], np.float32) if "height_3d" in d else np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
+                self.color_bgr = _fit_grid_array(d["color_bgr"], np.uint8) if "color_bgr" in d else np.zeros((GRID_SIZE, GRID_SIZE, 3), dtype=np.uint8)
+                self.has_color = _fit_grid_array(d["has_color"], np.uint8) if "has_color" in d else np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.uint8)
                 self._score_dirty = True
+                self._counts_seq = -999
                 self.has_map = bool(np.any(self.log_odds_2d > 0.5))
                 if self.has_map:
                     self.mode = "localize"
@@ -731,6 +779,8 @@ class SlamMapper:
                 erased_3d = int(np.count_nonzero(m3))
                 o3_sub[circ] = 0.0
                 h3_sub[circ] = 0.0
+            self.has_color[r0:r1, c0:c1][circ] = 0
+            self.color_bgr[r0:r1, c0:c1][circ] = 0
             self._dyn_until[r0:r1, c0:c1][circ] = 0.0
 
             if erased_2d or erased_3d:
@@ -788,39 +838,61 @@ class SlamMapper:
             self.enrich_3d = bool(enabled)
             self._map_seq += 1
 
-    def _ensure_score_field(self):
-        if self._score_dirty or self._score_field is None:
-            occ = ((self.log_odds_2d > 0.60) | (self.obs_3d > 1.35)).astype(np.float32)
-            sf = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
-            sfc = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
-            rs, cs = np.nonzero(occ > 0)
-            if rs.size > 0:
-                pad = 24
-                r0 = max(0, int(rs.min()) - pad)
-                r1 = min(GRID_SIZE, int(rs.max()) + pad + 1)
-                c0 = max(0, int(cs.min()) - pad)
-                c1 = min(GRID_SIZE, int(cs.max()) + pad + 1)
-                occ_roi = occ[r0:r1, c0:c1]
-                sf[r0:r1, c0:c1] = cv2.GaussianBlur(occ_roi, (7, 7), 1.5)
-                sfc[r0:r1, c0:c1] = cv2.GaussianBlur(occ_roi, (15, 15), 3.8)
-            self._score_field = sf
-            self._sf_coarse = sfc
-            self._wall_hard = (self.log_odds_2d > 0.75).astype(np.float32)
+    def set_realistic_rgb(self, enabled):
+        with self.lock:
+            self.realistic_rgb = bool(enabled)
+            self._cache_seq = -1
+            self._cache_3d_seq = -1
+            self._map_seq += 1
 
-            o3_bin = (self.obs_3d > 1.0).astype(np.float32)
-            r3, c3 = np.nonzero(o3_bin > 0)
-            if r3.size > 0:
-                sf3 = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
-                pad3 = 16
-                r0 = max(0, int(r3.min()) - pad3)
-                r1 = min(GRID_SIZE, int(r3.max()) + pad3 + 1)
-                c0 = max(0, int(c3.min()) - pad3)
-                c1 = min(GRID_SIZE, int(c3.max()) + pad3 + 1)
-                sf3[r0:r1, c0:c1] = cv2.GaussianBlur(o3_bin[r0:r1, c0:c1], (9, 9), 2.0)
-                self._sf_3d = sf3
-            else:
-                self._sf_3d = None
-            self._score_dirty = False
+    def _ensure_score_field(self):
+        if not self._score_dirty and self._score_field is not None:
+            return
+        if self._score_field is None:
+            self._score_field = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
+            self._sf_coarse = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
+            self._wall_hard = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
+            self._sf_dirty_bbox = None
+        if self._sf_dirty_bbox is not None:
+            pr0, pr1, pc0, pc1 = self._sf_dirty_bbox
+            self._score_field[pr0:pr1, pc0:pc1] = 0.0
+            self._sf_coarse[pr0:pr1, pc0:pc1] = 0.0
+            self._wall_hard[pr0:pr1, pc0:pc1] = 0.0
+            self._sf_dirty_bbox = None
+
+        occ = ((self.log_odds_2d > 0.60) | (self.obs_3d > 1.35))
+        rs, cs = np.nonzero(occ)
+        if rs.size > 0:
+            pad = 24
+            r0 = max(0, int(rs.min()) - pad)
+            r1 = min(GRID_SIZE, int(rs.max()) + pad + 1)
+            c0 = max(0, int(cs.min()) - pad)
+            c1 = min(GRID_SIZE, int(cs.max()) + pad + 1)
+            occ_roi = occ[r0:r1, c0:c1].astype(np.float32)
+            self._score_field[r0:r1, c0:c1] = cv2.GaussianBlur(occ_roi, (7, 7), 1.5)
+            self._sf_coarse[r0:r1, c0:c1] = cv2.GaussianBlur(occ_roi, (15, 15), 3.8)
+            self._wall_hard[r0:r1, c0:c1] = (self.log_odds_2d[r0:r1, c0:c1] > 0.75).astype(np.float32)
+            self._sf_dirty_bbox = (r0, r1, c0, c1)
+
+        o3_bin = (self.obs_3d > 1.0)
+        r3, c3 = np.nonzero(o3_bin)
+        if r3.size > 0:
+            if self._sf_3d is None:
+                self._sf_3d = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.float32)
+            elif self._sf3_dirty_bbox is not None:
+                pr0, pr1, pc0, pc1 = self._sf3_dirty_bbox
+                self._sf_3d[pr0:pr1, pc0:pc1] = 0.0
+            pad3 = 16
+            r0 = max(0, int(r3.min()) - pad3)
+            r1 = min(GRID_SIZE, int(r3.max()) + pad3 + 1)
+            c0 = max(0, int(c3.min()) - pad3)
+            c1 = min(GRID_SIZE, int(c3.max()) + pad3 + 1)
+            self._sf_3d[r0:r1, c0:c1] = cv2.GaussianBlur(o3_bin[r0:r1, c0:c1].astype(np.float32), (9, 9), 2.0)
+            self._sf3_dirty_bbox = (r0, r1, c0, c1)
+        else:
+            self._sf_3d = None
+            self._sf3_dirty_bbox = None
+        self._score_dirty = False
 
     def _eval_pose_q(self, rx, ry, px, py, th):
         self._ensure_score_field()
@@ -853,7 +925,7 @@ class SlamMapper:
 
         angs = np.asarray(angles_rad, dtype=np.float32)
         dists = np.asarray(dists_m, dtype=np.float32)
-        ok = np.isfinite(dists) & (dists >= 0.15) & (dists <= 6.5)
+        ok = np.isfinite(dists) & (dists >= 0.15) & (dists <= 11.5)
         angs, dists = angs[ok], dists[ok]
         if angs.size < 16:
             return {"ok": False, "error": "Yetarli LD19 nuqta yo'q", "pose": self.status()["pose"], "match_q": self.last_match_q, "ms": 0.0}
@@ -1108,7 +1180,7 @@ class SlamMapper:
         if not (0 <= rc < GRID_SIZE and 0 <= rr < GRID_SIZE):
             return
         r_len = np.hypot(rx, ry)
-        keep = (r_len >= 0.18) & (r_len <= 5.8)
+        keep = (r_len >= 0.18) & (r_len <= 11.5)
         rx, ry = rx[keep], ry[keep]
         if rx.size == 0:
             return
@@ -1168,12 +1240,58 @@ class SlamMapper:
             self.obs_3d[hr[low_m], hc[low_m]] = np.minimum(OBS_3D_MAX, self.obs_3d[hr[low_m], hc[low_m]] + OBS_3D_HIT)
             self._score_dirty = True
 
-    def update_scan(self, angles_rad, dists_m, hp_pts_3d=None, esp_moving=True, esp_rotating=False, now=None):
+    def _integrate_color_3d(self, px, py, th, hp_color_pts):
+        """HP60C RGB+3D nuqtalarni (N, 7) [x, fwd, h, is_floor, b, g, r] real rangli xaritaga qo'shadi."""
+        if hp_color_pts is None or len(hp_color_pts) == 0:
+            return
+        pts = np.asarray(hp_color_pts, dtype=np.float32)
+        if pts.ndim != 2 or pts.shape[1] < 7:
+            return
+        rfwd_raw = pts[:, 1]
+        rh_raw = pts[:, 2]
+        keep = np.isfinite(rfwd_raw) & (rfwd_raw >= 0.20) & (rfwd_raw <= 3.20) & (rh_raw >= -0.10) & (rh_raw <= 1.80)
+        pts = pts[keep]
+        if pts.shape[0] == 0:
+            return
+        rx = pts[:, 0]
+        rfwd = pts[:, 1] + HP60C_FWD_OFFSET
+        rh = pts[:, 2]
+        is_floor = pts[:, 3] >= 0.5
+        bgr = np.clip(pts[:, 4:7], 0.0, 255.0)
+        ct, st = math.cos(th), math.sin(th)
+        wx = px + rx * ct + rfwd * st
+        wy = py - rx * st + rfwd * ct
+        hc = np.rint(ORIGIN + wx / RES).astype(np.int32)
+        hr = np.rint(ORIGIN - wy / RES).astype(np.int32)
+        ok = (hc >= 0) & (hc < GRID_SIZE) & (hr >= 0) & (hr < GRID_SIZE)
+        if not np.any(ok):
+            return
+        hc, hr, rh, is_floor, bgr = hc[ok], hr[ok], rh[ok], is_floor[ok], bgr[ok]
+
+        # Blend real HP60C colors (direct assign on first sight, smooth 35% EMA thereafter)
+        prev_has = self.has_color[hr, hc] > 0
+        if np.any(~prev_has):
+            self.color_bgr[hr[~prev_has], hc[~prev_has]] = bgr[~prev_has].astype(np.uint8)
+        if np.any(prev_has):
+            old = self.color_bgr[hr[prev_has], hc[prev_has]].astype(np.float32)
+            self.color_bgr[hr[prev_has], hc[prev_has]] = np.clip(old * 0.65 + bgr[prev_has] * 0.35, 0, 255).astype(np.uint8)
+        self.has_color[hr, hc] = 1
+
+        # Update 3D height & obstacle occupancy for non-floor points
+        obs_m = (~is_floor) & (rh >= 0.08)
+        if np.any(obs_m):
+            np.maximum.at(self.height_3d, (hr[obs_m], hc[obs_m]), np.clip(rh[obs_m], 0.0, 2.0))
+            low_m = obs_m & (rh <= (ROBOT_L + 0.15))
+            if np.any(low_m):
+                self.obs_3d[hr[low_m], hc[low_m]] = np.minimum(OBS_3D_MAX, self.obs_3d[hr[low_m], hc[low_m]] + OBS_3D_HIT)
+                self._score_dirty = True
+
+    def update_scan(self, angles_rad, dists_m, hp_pts_3d=None, hp_color_pts=None, esp_moving=True, esp_rotating=False, now=None):
         """Bitta LD19 360° skan + ixtiyoriy HP60C 3D to'siqlarni xaritaga birlashtiradi."""
         t0 = time.perf_counter()
         angs = np.asarray(angles_rad, dtype=np.float32)
         dists = np.asarray(dists_m, dtype=np.float32)
-        ok = np.isfinite(dists) & (dists >= 0.12) & (dists <= 8.0)
+        ok = np.isfinite(dists) & (dists >= 0.12) & (dists <= 11.8)
         angs, dists = angs[ok], dists[ok]
         if angs.size < 12:
             return False
@@ -1190,6 +1308,7 @@ class SlamMapper:
                 self.px = self.py = self.th = 0.0
                 self._integrate_2d(0.0, 0.0, 0.0, rx, ry)
                 self._integrate_3d(0.0, 0.0, 0.0, hp_pts_3d)
+                self._integrate_color_3d(0.0, 0.0, 0.0, hp_color_pts)
                 self.has_map = True
                 self.localized = True
                 self._kf_pose = (0.0, 0.0, 0.0)
@@ -1245,8 +1364,13 @@ class SlamMapper:
                         self._still_scans += 1
                 if hp_pts_3d is not None and q >= 0.28 and (not esp_rotating) and ((not esp_moving) or self.esp is None):
                     self._integrate_3d(self.px, self.py, self.th, hp_pts_3d)
-            elif self.enrich_3d and self.has_map and self.localized and hp_pts_3d is not None and q >= 0.32 and (not esp_rotating) and ((not esp_moving) or self.esp is None):
-                self._integrate_3d(self.px, self.py, self.th, hp_pts_3d)
+                if hp_color_pts is not None and q >= 0.28 and (not esp_rotating) and ((not esp_moving) or self.esp is None):
+                    self._integrate_color_3d(self.px, self.py, self.th, hp_color_pts)
+            elif self.enrich_3d and self.has_map and self.localized and q >= 0.32 and (not esp_rotating) and ((not esp_moving) or self.esp is None):
+                if hp_pts_3d is not None:
+                    self._integrate_3d(self.px, self.py, self.th, hp_pts_3d)
+                if hp_color_pts is not None:
+                    self._integrate_color_3d(self.px, self.py, self.th, hp_color_pts)
 
             if not self.trail or math.hypot(self.px - self.trail[-1][0], self.py - self.trail[-1][1]) >= 0.08:
                 self.trail.append((self.px, self.py))
@@ -1353,14 +1477,34 @@ class SlamMapper:
             self._map_seq += 1
 
     # ------------------------------------------------------------ A* path planning (50×50 cm)
-    def _build_inflated_costmap(self, now=None):
+    def _build_inflated_costmap(self, now=None, extra_cells=None):
         ts = time.time() if now is None else float(now)
-        occ = ((self.log_odds_2d > 0.75) | (self.obs_3d > 1.35) | (self._dyn_until > ts)).astype(np.uint8)
+        occ = ((self.log_odds_2d > 0.75) | (self.obs_3d > 1.35) | (self._dyn_until > ts))
         rad_px = int(math.ceil(INFLATE_M / RES))
+        inflated = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.uint8)
+        dist_m = np.full((GRID_SIZE, GRID_SIZE), 5.0, dtype=np.float32)
+
+        rs, cs = np.nonzero(occ)
+        if rs.size == 0:
+            return inflated, dist_m
+
+        pad = rad_px + 24
+        r0, r1 = int(rs.min()), int(rs.max())
+        c0, c1 = int(cs.min()), int(cs.max())
+        if extra_cells:
+            for ec, er in extra_cells:
+                c0, c1 = min(c0, int(ec)), max(c1, int(ec))
+                r0, r1 = min(r0, int(er)), max(r1, int(er))
+        r0 = max(0, r0 - pad)
+        r1 = min(GRID_SIZE, r1 + pad + 1)
+        c0 = max(0, c0 - pad)
+        c1 = min(GRID_SIZE, c1 + pad + 1)
+
         k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rad_px + 1, 2 * rad_px + 1))
-        inflated = cv2.dilate(occ, k)
-        free = (inflated == 0).astype(np.uint8)
-        dist_m = cv2.distanceTransform(free, cv2.DIST_L2, 3) * RES
+        inf_roi = cv2.dilate(occ[r0:r1, c0:c1].astype(np.uint8), k)
+        inflated[r0:r1, c0:c1] = inf_roi
+        free_roi = (inf_roi == 0).astype(np.uint8)
+        dist_m[r0:r1, c0:c1] = cv2.distanceTransform(free_roi, cv2.DIST_L2, 3) * RES
         return inflated, dist_m
 
     @staticmethod
@@ -1393,10 +1537,9 @@ class SlamMapper:
         """50×50 sm robot uchun to'g'ri chiziqli (yoki string-pulled A*) xavfsiz yo'l."""
         with self.lock:
             sx, sy = self.px, self.py
-            inflated, dist_m = self._build_inflated_costmap(now=now)
-
-        sc, sr = _world_to_cell(sx, sy)
-        gc, gr = _world_to_cell(goal_x, goal_y)
+            sc, sr = _world_to_cell(sx, sy)
+            gc, gr = _world_to_cell(goal_x, goal_y)
+            inflated, dist_m = self._build_inflated_costmap(now=now, extra_cells=((sc, sr), (gc, gr)))
         start = self._nudge_free(inflated, sc, sr, max_rad=18)
         goal = self._nudge_free(inflated, gc, gr, max_rad=22)
         if start is None or goal is None:
@@ -1856,9 +1999,12 @@ class SlamMapper:
     # ------------------------------------------------------------ status & JPEG renderer
     def status(self):
         with self.lock:
-            occ2d = int(np.count_nonzero(self.log_odds_2d > 0.75))
-            occ3d = int(np.count_nonzero(self.obs_3d > 1.35))
-            free_c = int(np.count_nonzero(self.log_odds_2d < -0.50))
+            if self._counts_seq != self._map_seq:
+                self._cells_2d = int(np.count_nonzero(self.log_odds_2d > 0.75))
+                self._cells_3d = int(np.count_nonzero(self.obs_3d > 1.35))
+                self._cells_free = int(np.count_nonzero(self.log_odds_2d < -0.50))
+                self._cells_rgb = int(np.count_nonzero(self.has_color > 0))
+                self._counts_seq = self._map_seq
             target = self._find_wp(self.route_ids[self.route_index]) if (0 <= self.route_index < len(self.route_ids)) else None
             return {
                 "mode": self.mode,
@@ -1866,6 +2012,7 @@ class SlamMapper:
                 "map_locked": self.map_locked,
                 "localized": self.localized,
                 "enrich_3d": self.enrich_3d,
+                "realistic_rgb": self.realistic_rgb,
                 "reloc_ms": self._last_reloc_ms,
                 "pose": {"x": round(self.px, 2), "y": round(self.py, 2), "deg": round(math.degrees(self.th), 1)},
                 "robot_size_cm": [int(ROBOT_W * 100), int(ROBOT_L * 100)],
@@ -1874,9 +2021,10 @@ class SlamMapper:
                 "scan_count": self.scan_count,
                 "match_ms": self.last_match_ms,
                 "match_q": self.last_match_q,
-                "cells_2d": occ2d,
-                "cells_3d": occ3d,
-                "cells_free": free_c,
+                "cells_2d": self._cells_2d,
+                "cells_3d": self._cells_3d,
+                "cells_free": self._cells_free,
+                "cells_rgb": self._cells_rgb,
                 "waypoints": [dict(w) for w in self.waypoints],
                 "nav_state": self.nav_state,
                 "nav_hint": self.nav_hint,
@@ -1956,6 +2104,10 @@ class SlamMapper:
         free_vis = cv2.morphologyEx(free_vis, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
         canvas[free_vis > 0] = (46, 56, 44)            # explored free floor
         canvas[o3_s > 1.35] = (55, 165, 255)           # 3D HP60C obstacles (orange)
+        if self.realistic_rgb:
+            hcol_s = self.has_color[r0:r1, c0:c1] > 0
+            if np.any(hcol_s):
+                canvas[hcol_s] = self.color_bgr[r0:r1, c0:c1][hcol_s]
         canvas[dyn_s] = (90, 75, 255)                  # temporary dynamic obstacle (red-magenta)
         canvas[lo_s > 0.75] = (235, 240, 245)          # 2D LD19 walls (crisp white on top)
 
@@ -1966,8 +2118,8 @@ class SlamMapper:
             iy = int(round((ymax - wy) / (ymax - ymin) * size))
             return ix, iy
 
-        # Adaptive metric grid lines (1m / 2m / 5m)
-        step = 1 if half <= 7.0 else (2 if half <= 15.0 else 5)
+        # Adaptive metric grid lines (1m / 2m / 5m / 10m)
+        step = 1 if half <= 7.0 else (2 if half <= 15.0 else (5 if half <= 32.0 else 10))
         gx = math.ceil(xmin / step) * step
         while gx <= xmax:
             x0, y0 = to_px(gx, ymin)
@@ -2113,37 +2265,58 @@ class SlamMapper:
             sy = int(round(size * 0.58 - (yr * sin_p + wz * z_scale) * scale))
             return sx, sy, yr
 
-        # Floor grid lines
-        gx0, gx1 = int(math.floor(x_min)), int(math.ceil(x_max))
-        gy0, gy1 = int(math.floor(y_min)), int(math.ceil(y_max))
-        for g in range(gx0, gx1 + 1):
-            p0 = proj(g, y_min, 0.0)[:2]
-            p1 = proj(g, y_max, 0.0)[:2]
+        # Adaptive floor grid lines (1m / 2m / 5m / 10m)
+        g_step = 1 if span <= 14.0 else (2 if span <= 30.0 else (5 if span <= 65.0 else 10))
+        gx = math.ceil(x_min / g_step) * g_step
+        while gx <= x_max:
+            p0 = proj(gx, y_min, 0.0)[:2]
+            p1 = proj(gx, y_max, 0.0)[:2]
             cv2.line(img, p0, p1, (32, 42, 36), 1, cv2.LINE_AA)
-        for g in range(gy0, gy1 + 1):
-            p0 = proj(x_min, g, 0.0)[:2]
-            p1 = proj(x_max, g, 0.0)[:2]
+            gx += g_step
+        gy = math.ceil(y_min / g_step) * g_step
+        while gy <= y_max:
+            p0 = proj(x_min, gy, 0.0)[:2]
+            p1 = proj(x_max, gy, 0.0)[:2]
             cv2.line(img, p0, p1, (32, 42, 36), 1, cv2.LINE_AA)
+            gy += g_step
 
-        # Downsampled 2x (0.10 m) voxel columns for fast crisp rendering
-        r0 = max(0, (int(rs.min()) // 2) * 2)
-        r1 = min(GRID_SIZE, int(rs.max()) + 2)
-        c0 = max(0, (int(cs.min()) // 2) * 2)
-        c1 = min(GRID_SIZE, int(cs.max()) + 2)
-        lo_d = lo[r0:r1:2, c0:c1:2]
-        o3_d = o3[r0:r1:2, c0:c1:2]
-        h3_d = h3[r0:r1:2, c0:c1:2]
+        # Adaptive voxel stride (keeps large 100×100 m maps super fast on Pi 4)
+        span_cells = max(int(rs.max()) - int(rs.min()) + 1, int(cs.max()) - int(cs.min()) + 1)
+        vstep = max(2, int(math.ceil(span_cells / 140.0)))
+        r0 = max(0, (int(rs.min()) // vstep) * vstep)
+        r1 = min(GRID_SIZE, int(rs.max()) + vstep)
+        c0 = max(0, (int(cs.min()) // vstep) * vstep)
+        c1 = min(GRID_SIZE, int(cs.max()) + vstep)
+        lo_d = lo[r0:r1:vstep, c0:c1:vstep]
+        o3_d = o3[r0:r1:vstep, c0:c1:vstep]
+        h3_d = h3[r0:r1:vstep, c0:c1:vstep]
+        col_d = self.color_bgr[r0:r1:vstep, c0:c1:vstep]
+        hcol_d = self.has_color[r0:r1:vstep, c0:c1:vstep] > 0
+        use_rgb = bool(self.realistic_rgb)
+
+        hw = RES * vstep * 0.5
+        gh, gw = lo_d.shape
+
+        # Realistic colored floor quads where HP60C RGB texture exists
+        if use_rgb and np.any(hcol_d):
+            frs, fcs = np.nonzero(hcol_d & (lo_d <= 0.75) & (o3_d <= 1.35) & (h3_d <= 0.12))
+            for ir, ic in zip(frs.tolist(), fcs.tolist()):
+                wx, wy = _cell_to_world(c0 + ic * vstep, r0 + ir * vstep)
+                b, g, r_ = int(col_d[ir, ic, 0]), int(col_d[ir, ic, 1]), int(col_d[ir, ic, 2])
+                p0 = proj(wx - hw, wy - hw, 0.0)[:2]
+                p1 = proj(wx + hw, wy - hw, 0.0)[:2]
+                p2 = proj(wx + hw, wy + hw, 0.0)[:2]
+                p3 = proj(wx - hw, wy + hw, 0.0)[:2]
+                cv2.fillPoly(img, [np.asarray([p0, p1, p2, p3], dtype=np.int32)], (b, g, r_))
 
         cols = []
-        hw = RES * 1.0  # 0.05m half-width -> 0.10m column
-        gh, gw = lo_d.shape
         for ir in range(gh):
             for ic in range(gw):
                 is_wall = lo_d[ir, ic] > 0.75
                 is_3d = (o3_d[ir, ic] > 1.35) or (h3_d[ir, ic] > 0.12)
                 if not (is_wall or is_3d):
                     continue
-                wx, wy = _cell_to_world(c0 + ic * 2, r0 + ir * 2)
+                wx, wy = _cell_to_world(c0 + ic * vstep, r0 + ir * vstep)
                 if is_wall and is_3d:
                     hz = max(0.85, float(h3_d[ir, ic]))
                 elif is_wall:
@@ -2151,12 +2324,18 @@ class SlamMapper:
                 else:
                     hz = max(0.25, float(h3_d[ir, ic]))
                 depth_y = (wx - cx_w) * syaw + (wy - cy_w) * cyaw
-                cols.append((depth_y, wx, wy, hz, is_wall, is_3d))
+                rgb_t = (int(col_d[ir, ic, 0]), int(col_d[ir, ic, 1]), int(col_d[ir, ic, 2])) if (use_rgb and hcol_d[ir, ic]) else None
+                cols.append((depth_y, wx, wy, hz, is_wall, is_3d, rgb_t))
 
         # Painter's algorithm: far -> near
         cols.sort(key=lambda t: t[0], reverse=True)
-        for _, wx, wy, hz, is_wall, is_3d in cols:
-            if is_wall and not is_3d:
+        for _, wx, wy, hz, is_wall, is_3d, rgb_t in cols:
+            if rgb_t is not None:
+                tb, tg, tr = rgb_t
+                top_c = (tb, tg, tr)
+                s1_c = (int(tb * 0.78), int(tg * 0.78), int(tr * 0.78))
+                s2_c = (int(tb * 0.60), int(tg * 0.60), int(tr * 0.60))
+            elif is_wall and not is_3d:
                 top_c = (232, 238, 245)
                 s1_c = (172, 182, 194)
                 s2_c = (135, 146, 160)

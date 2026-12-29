@@ -479,6 +479,21 @@ class DepthCamera(object):
                 return np.empty((0, 3), dtype=np.float32), self.seq
             return self.per.obstacle_points_3d(max_pts=max_pts), self.seq
 
+    def colored_points_3d(self, max_pts=600):
+        """SLAM uchun HP60C rangli 3D nuqtalari: (pts (N,7) x,fwd,h,is_floor,b,g,r, seq)."""
+        with self.lock:
+            jpeg, color_fx, seq, ok = self._jpeg, float(self.color_fx), self.seq, bool(self.ok)
+        if not ok or jpeg is None:
+            return np.empty((0, 7), dtype=np.float32), seq
+        bgr = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+        if bgr is None:
+            return np.empty((0, 7), dtype=np.float32), seq
+        bgr = cv2.flip(bgr, 0)
+        with self.lock:
+            if not self.ok:
+                return np.empty((0, 7), dtype=np.float32), seq
+            return self.per.colored_points_3d(bgr, color_fx=color_fx, max_pts=max_pts), seq
+
     def view(self, name, markers=None, qr_codes=None):
         """Panel uchun JPEG: camera / depth / map / overlay. Bir kadr hamma tomoshabinga bir marta chiziladi."""
         self._last_view = time.time()

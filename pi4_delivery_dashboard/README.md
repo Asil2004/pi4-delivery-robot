@@ -8,7 +8,7 @@
 
 - **Asosiy plata:** Raspberry Pi 4 Model B (8 GB RAM) + aktiv sovitish ventilyatori
 - **Shassi:** `50 × 50 sm` differential-drive (`INFLATE_M = 0.38 m`), 12V 20Ah akkumulyator
-- **2D LiDAR:** **LDRobot LD19 360°** — Pi 4 **Pin 10 (`GPIO 15 / RXD0`)**, `/dev/serial0` @ `230400` baud (~`10 Hz`, CRC-8 tekshiruv). Old bamperdan `0.25 m` orqada (`FRONT_BUMPER_OFFSET = 0.25`).
+- **2D LiDAR:** **LDRobot LD19 360°** — Pi 4 **Pin 10 (`GPIO 15 / RXD0`)**, `/dev/serial0` @ `230400` baud (~`10 Hz`, CRC-8 tekshiruv, to‘liq **`12 m` radius / `24 m` diametr**). Old bamperdan `0.25 m` orqada (`FRONT_BUMPER_OFFSET = 0.25`).
 - **3D RGB-D kamera:** **Angstrong Nuwa-HP60C** — `/dev/video0`, `640×480`, old temir bamperda (`height=0.096 m`, `pitch=+11.5°`, `roll=-4.4°`).
 - **4K USB kamera:** `/dev/video2`, `1280×720 @ 30 FPS`, WebRTC H.264 (`640px / 12 FPS`, port `8889`) — kuzatuv va devordagi QR kodlarni o‘qish.
 - **Motor kontroller (2 rejim):**

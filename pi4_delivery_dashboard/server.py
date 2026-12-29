@@ -1630,6 +1630,8 @@ def make_handler(poller, esp, cam4k=None, calib=None, speaker=None, marker_det=N
                         return
                     elif action == "enrich_3d":
                         slam.set_enrich_3d(bool(data.get("enabled", False)))
+                    elif action == "realistic_rgb":
+                        slam.set_realistic_rgb(bool(data.get("enabled", True)))
                     elif action == "erase":
                         res = slam.erase_at(
                             u=data.get("u"),

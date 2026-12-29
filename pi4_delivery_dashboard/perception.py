@@ -402,6 +402,57 @@ class Perception(object):
             pts = pts[::step][:max_pts]
         return pts
 
+    def colored_points_3d(self, bgr, color_fx=590.0, max_pts=600):
+        """SLAM uchun rangli 3D nuqtalar (HP60C RGB+Depth): (N, 7) [x, fwd, h, is_floor, b, g, r]."""
+        if bgr is None or bgr.size == 0 or self.labels is None:
+            return np.empty((0, 7), dtype=np.float32)
+        dh, dw = self.labels.shape[:2]
+        ch, cw = bgr.shape[:2]
+        m = (
+            ((self.labels == FLOOR) | (self.labels == OBSTACLE) | (self.labels == HIGH))
+            & (self.fwd >= 0.20) & (self.fwd <= 3.20)
+            & (self.h >= -0.10) & (self.h <= 1.80)
+        )
+        rs, cs = np.nonzero(m)
+        if rs.size == 0:
+            return np.empty((0, 7), dtype=np.float32)
+
+        k_vals = getattr(self, "_k_vals", None)
+        depth_fx = float(k_vals[0]) if (k_vals is not None and len(k_vals) > 0 and k_vals[0] > 1.0) else 443.6
+        scale = float(color_fx) / max(1.0, depth_fx)
+        # Map depth pixel coords into RGB frame (accounting for FOV & resolution ratio)
+        # Scale depth_fx to actual depth grid width (default K is for 640px)
+        res_ratio = float(cw) / max(1.0, float(dw))
+        sx = scale * (float(dw) / 640.0) * (640.0 / max(1.0, float(cw)))
+        # Direct normalized FOV projection around optical center
+        cx_d, cy_d = (dw - 1) * 0.5, (dh - 1) * 0.5
+        cx_c, cy_c = (cw - 1) * 0.5, (ch - 1) * 0.5
+        fov_scale = (float(color_fx) * (cw / 640.0)) / max(1.0, depth_fx * (dw / 640.0))
+        if not np.isfinite(fov_scale) or fov_scale <= 0.1 or fov_scale > 5.0:
+            fov_scale = res_ratio
+        _ = sx
+
+        uc = np.rint(cx_c + (cs.astype(np.float32) - cx_d) * fov_scale).astype(np.int32)
+        vc = np.rint(cy_c + (rs.astype(np.float32) - cy_d) * fov_scale).astype(np.int32)
+        inside = (uc >= 0) & (uc < cw) & (vc >= 0) & (vc < ch)
+        if not np.any(inside):
+            return np.empty((0, 7), dtype=np.float32)
+        rs, cs, uc, vc = rs[inside], cs[inside], uc[inside], vc[inside]
+
+        if rs.size > max_pts:
+            idx = np.linspace(0, rs.size - 1, max_pts, dtype=np.int32)
+            rs, cs, uc, vc = rs[idx], cs[idx], uc[idx], vc[idx]
+
+        cols = bgr[vc, uc].astype(np.float32)
+        is_floor = (self.labels[rs, cs] == FLOOR).astype(np.float32)
+        return np.stack([
+            self.x[rs, cs].astype(np.float32),
+            self.fwd[rs, cs].astype(np.float32),
+            self.h[rs, cs].astype(np.float32),
+            is_floor,
+            cols[:, 0], cols[:, 1], cols[:, 2],
+        ], axis=1).astype(np.float32)
+
 
 def find_floor(pts, tries=200, tol=0.02, seed=0):
     """Nuqtalardan pol tekisligini topadi (RANSAC) -> (balandlik, pitch, roll) yoki None."""

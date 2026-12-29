@@ -107,7 +107,7 @@ class Ld19Lidar:
 
         self.port = (port or "auto").strip()
         self.angle_offset = 0.0
-        self.max_range = 6.0
+        self.max_range = 12.0
         self._load_config()
         if port and port != "auto":
             self.port = port.strip()
@@ -176,7 +176,7 @@ class Ld19Lidar:
             if "angle_offset" in d:
                 self.angle_offset = round(float(_clamp(float(d["angle_offset"]), -180.0, 360.0)), 1)
             if "max_range" in d:
-                self.max_range = round(float(_clamp(float(d["max_range"]), 2.0, 10.0)), 2)
+                self.max_range = round(float(_clamp(float(d["max_range"]), 2.0, 12.0)), 2)
         except (OSError, ValueError, TypeError):
             pass
 
@@ -206,7 +206,7 @@ class Ld19Lidar:
                 self.angle_offset = round(float(_clamp(float(angle_offset), -180.0, 360.0)), 1)
                 self._ema_bins = None
             if max_range is not None:
-                self.max_range = round(float(_clamp(float(max_range), 2.0, 10.0)), 2)
+                self.max_range = round(float(_clamp(float(max_range), 2.0, 12.0)), 2)
                 self._ema_bins = None
             self._cache_seq = -999
         self._save_config()

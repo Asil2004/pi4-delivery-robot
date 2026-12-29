@@ -685,7 +685,7 @@
         </div>
         <div class="row" style="align-items:flex-end">
           <label class="fld">Ofset (°)<input id="lidOffset" type="number" min="-180" max="360" step="1" value="0"></label>
-          <label class="fld">Maks masofa (m)<input id="lidMaxR" type="number" min="2" max="10" step="0.5" value="6"></label>
+          <label class="fld">Maks masofa (m)<input id="lidMaxR" type="number" min="2" max="12" step="0.5" value="12"></label>
           <label class="fld">Port<input id="lidPort" type="text" placeholder="auto"></label>
           <button class="btn sm active" onclick="saveLidarCfg()">Saqlash</button>
         </div>
@@ -757,6 +757,7 @@
           <button class="btn active" style="flex:1" onclick="slamAction('relocalize')">Joyimni Top (360°)</button>
           <button class="btn sm" onclick="slamAction('load')">Yuklash</button>
           <label class="switch"><input id="chkEnrich3d" type="checkbox" onchange="slamAction('enrich_3d',{enabled:this.checked})"><span>HP60C 3D Boyitish</span></label>
+          <label class="switch"><input id="chkRealRgb" type="checkbox" checked onchange="slamAction('realistic_rgb',{enabled:this.checked})"><span>Reallik (HP60C RGB)</span></label>
         </div>
         <div class="row">
           <button class="btn sm" style="flex:1" onclick="slamAction('save')">Saqlash</button>
@@ -1803,6 +1804,7 @@ async function slamAction(action, extra) {
   else if (res.ok && action === "config") appendLog("To'siq kutish vaqti saqlandi");
   else if (res.ok && action === "relocalize" && res.relocalize) appendLog("360° qidiruv: q=" + res.relocalize.match_q + " (" + res.relocalize.ms + "ms) " + (res.relocalize.ok ? "TOPILDI" : "past"));
   else if (res.ok && action === "enrich_3d") appendLog("HP60C 3D boyitish: " + (extra && extra.enabled ? "Yoqiq" : "O'chiq"));
+  else if (res.ok && action === "realistic_rgb") appendLog("HP60C Reallik (RGB): " + (extra && extra.enabled ? "Yoqiq" : "O'chiq"));
   else if (res.ok && action === "clean_noise" && res.clean) appendLog(`Shovqin tozalandi: 2D=${res.clean.removed_2d}, 3D=${res.clean.removed_3d}`);
   else if (res.ok && action === "undo") appendLog("Oxirgi o'zgartirish qaytarildi");
   else if (res.ok && action === "save_as" && res.map) appendLog("Xarita saqlandi: " + res.map.name);
@@ -1910,6 +1912,8 @@ function renderSlam(s) {
   document.getElementById("slamPose").textContent = `x=${Number(p.x).toFixed(2)} y=${Number(p.y).toFixed(2)} ${Number(p.deg).toFixed(0)}° (q=${Number(s.match_q || 0).toFixed(2)} · ${locTxt})`;
   const e3 = document.getElementById("chkEnrich3d");
   if (e3) e3.checked = !!s.enrich_3d;
+  const crgb = document.getElementById("chkRealRgb");
+  if (crgb && s.realistic_rgb != null) crgb.checked = !!s.realistic_rgb;
   const bu = document.getElementById("btnSlamUndo");
   if (bu) bu.textContent = s.undo_count > 0 ? `Ortga (${s.undo_count})` : "Ortga";
   document.getElementById("slamCells").textContent = `2D:${s.cells_2d || 0} / 3D:${s.cells_3d || 0}`;
@@ -1999,7 +2003,7 @@ async function setLidarOffset(deg) {
 async function saveLidarCfg() {
   const res = await postJson("/api/lidar", {
     angle_offset: Number(document.getElementById("lidOffset").value || 0),
-    max_range: Number(document.getElementById("lidMaxR").value || 6),
+    max_range: Number(document.getElementById("lidMaxR").value || 12),
     port: document.getElementById("lidPort").value.trim() || "auto",
   });
   if (res.ok) appendLog("LD19 sozlamalari saqlandi");
@@ -2018,10 +2022,10 @@ function renderLidar(l) {
   if (!lidarInit) {
     lidarInit = true;
     document.getElementById("lidOffset").value = l.angle_offset != null ? l.angle_offset : 0;
-    document.getElementById("lidMaxR").value = l.max_range != null ? l.max_range : 6;
+    document.getElementById("lidMaxR").value = l.max_range != null ? l.max_range : 12;
     document.getElementById("lidPort").value = l.port || "auto";
   }
-  const maxR = Number(l.max_range || 6);
+  const maxR = Number(l.max_range || 12);
   renderLidarBar("lbF", "lvF", l.front, maxR);
   renderLidarBar("lbR", "lvR", l.right_min, maxR);
   renderLidarBar("lbB", "lvB", l.back, maxR);
