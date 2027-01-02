@@ -10,7 +10,7 @@
 [![SLAM](https://img.shields.io/badge/SLAM-2D%20%2B%203D%20Isometric-10B981)](#asosiy-imkoniyatlar-va-amaliy-foyda)
 [![Reloc](https://img.shields.io/badge/Localization-360%C2%B0%20~209ms-6366F1)](#asosiy-imkoniyatlar-va-amaliy-foyda)
 [![Video](https://img.shields.io/badge/WebRTC-4K%20%2F%20QR-8B5CF6)](#asosiy-imkoniyatlar-va-amaliy-foyda)
-[![Tests](https://img.shields.io/badge/Tests-27%2F27%20Passing-22C55E)](pi4_delivery_dashboard/test_delivery_logic.py)
+[![Tests](https://img.shields.io/badge/Tests-30%2F30%20Passing-22C55E)](pi4_delivery_dashboard/test_delivery_logic.py)
 [![Portal](https://img.shields.io/badge/GitHub%20Pages-Kirish%20Portali-0EA5E9?logo=githubpages&logoColor=white)](https://asil2004.github.io/pi4-delivery-robot/)
 
 </div>
@@ -35,6 +35,7 @@
 | 10 | **To‘g‘ridan-to‘g‘ri Pi 4 GPIO (`lgpio`) BTS7960 Boshqaruvi** | `gpio_motors.py` (`GPIO 17,27/22,23`, `RPWM`/`LPWM`), `auto` / `gpio` / `esp32` rejim, shoot-through blok, `0.75 s` watchdog, `atexit`/`stop()` tozalash va UI `Chap/O'ng teskari`, `Chap↔O'ng` | **ESP32 siz** ham to‘g‘ridan-to‘g‘ri Pi 4 dan motor boshqarish mumkin; buyruq yo‘q paytda barcha pinlar qattiq **`Output LOW (0V)`** da turadi va noto‘g‘ri ulangan motor simini qayta ulamasdan 1 bosishda to‘g‘rilaysiz |
 | 11 | **Ko‘p Xaritalar Kutubxonasi (`saved_maps/`)** | `save_map_as`, `select_map`, `new_map`, `delete_map`, `index.json`; mavjud `room_map.npz` avtomatik `Asosiy xona` ga ko‘chiriladi | Yangi xonani skanerlaganda **eski xarita va bekatlar o‘chib ketmaydi** — istalgan xonani 1 bosishda tanlab, o‘z nuqtalari bilan ishlatasiz |
 | 12 | **Zich Rangli 3D Bulut (1-usul · WebGL 360° + `.PLY`)** | `dense_3d.py` (`2.5 sm` voksel-o‘rtachalash, pol filtri, `LD19` konturi, robot yo‘li, `dense_cloud.npz`), `/api/dense3d/*` API, panel ichidagi `3D Bulut (360°)` WebGL 60 FPS ko‘ruvchi (Canvas 2D zaxira) | Brauzer/planshet ichida **xonani 360° aylantirib ko‘rasiz**, `3D Kadr Olish` / `Avto 360° Scan` / `To'liq Xona Scan` bilan jonli boyitasiz va **`room_3d_cloud.ply`** ni CloudCompare/Blender ga yuklab olasiz |
+| 13 | **DeepFleet Graph-Floor (GF · ST-GNN + Temporal Attention)** | `graph_floor.py` (sof NumPy, `1.1–1.8 ms`): `T=12` Multi-Head Temporal Self-Attention + `2-Hop` Edge-Aware Spatial GAT, bottleneck aniqlash, onlayn BCE SGD o‘rganish, peer/fleet koordinatsiya va xavf-vaznli `A*` | Katta **`60–100 m`** maydonlarda tirbandlik va tor yo‘laklarni **oldindan bashorat qiladi**, to‘siqli/band yo‘lakni (`risk=1.00`) o‘zi aylanib bo‘sh yo‘lakdan (`risk=0.27`) yuradi va **2+ robot** uchun tayyor |
 
 ---
 
@@ -44,6 +45,7 @@
 
 | Sana | Yangilik / O‘zgarish | Amaliy Foyda va Natija |
 | :--- | :--- | :--- |
+| **2027-01-02** | **DeepFleet Graph-Floor (GF · ST-GNN + Temporal Attention) moduli qo‘shildi (`graph_floor.py`, `slam_map.py`, `server.py`, `index.html`)** | PyTorch siz sof NumPy `T=12` Multi-Head Temporal Attention + `2-Hop` Edge-Aware Spatial GAT (`1.09–1.82 ms`), bottleneck aniqlash, onlayn BCE SGD o‘rganish, `/api/graph_floor*` API, `Peer Robot Test` va xavf-vaznli `A*` marshrutlash (`risk_A=1.00` → bo‘sh `B=0.27` dan avtomatik aylanish); **`30/30 ALL_TESTS_PASSED`** |
 | **2026-12-29** | **Tez harakatda SLAM siljishini tuzatish (`9.5 Hz`, 4-bosqichli `FAST_INT` matcher + bo‘shliq jarimasi + `mapping` avto-relokalizatsiya)** | Tezlik bashorati (`_vx, _vy, _omega`), `_free_deep` bo‘shliq-jarimali va devordan-kesib-o‘tish filtri, keng `±1.50 m / ±90°` Stage 4 tiklash, `mapping` rejimida ham avto-relokalizatsiya va `FAST_INT` ROI-kesh optimizatsiyasi qo‘shildi; Pi 4 tezligi **`142.8 ms → 30.1 ms`** (`4.7×` tezroq), jonli Stage 4 bilan **`326.4 ms → 54.5 ms`**, `0.45 m/skan` va `1.15 m` koridor siljishida **`0.5–2.8 sm / 0.0–0.1°`** aniqlik; **`27/27 ALL_TESTS_PASSED`** |
 | **2026-12-29** | **1-usul Zich Rangli 3D Bulut + WebGL 360° Ko‘ruvchi tizimga to‘liq qo‘shildi (`dense_3d.py`, `server.py`, `index.html`)** | `3D Bulut (360°)` tabi, `3D Kadr Olish`, `Avto 360° Scan`, `To'liq Xona Scan`, `Pol rangini qo'shish`, `Z` kesim, `LD19`/yo‘l qatlamlari va `.PLY` eksport jonli Pi 4 paneliga qo‘shildi; **`51 237` voksel** (`18` kadr, `7.11×7.32×1.89 m`) oldindan yuklandi, **`25/25 ALL_TESTS_PASSED`** |
 | **2026-12-29** | **3 ta realistik 3D/RGB xarita tizimi namunalari (`/api/depth/rgbd_bundle`, `build_3d_samples.py`)** | Jonli Pi 4 dan `8` ta sinxron kadr (`91 754` xom nuqta → `25 771` ta `2.5 sm` voksel, `q=0.65–0.68`) asosida: **(1)** Zich 3D `.ply` + 360° interaktiv ko‘ruvchi, **(2)** `1.5 sm/px` 2D ortofoto + Street-View `#1..#8`, **(3)** Nerfstudio/3DGS dataset (`det(R)=1.0000`, `RTX 2050 4GB` ga tayyor) yaratildi |
@@ -79,7 +81,7 @@
 
 ## Tekshiruv va Test
 
-Barcha asosiy navigatsiya, SLAM (`100×100 m`, `12 m` LD19, `9.5 Hz` `FAST_INT` tez harakat moslash, HP60C RGB), ko‘p xaritalar kutubxonasi, zich 3D bulut (`.PLY` + WebGL), lokalizatsiya, xarita tozalash, GPIO motor himoyasi va ko‘rish mantiqlari motorlarsiz oflayn testlar bilan tekshiriladi (**`27/27 ALL_TESTS_PASSED`**):
+Barcha asosiy navigatsiya, SLAM (`100×100 m`, `12 m` LD19, `9.5 Hz` `FAST_INT` tez harakat moslash, HP60C RGB), **Graph-Floor (GF · ST-GNN + Temporal Attention)**, ko‘p xaritalar kutubxonasi, zich 3D bulut (`.PLY` + WebGL), lokalizatsiya, xarita tozalash, GPIO motor himoyasi va ko‘rish mantiqlari motorlarsiz oflayn testlar bilan tekshiriladi (**`30/30 ALL_TESTS_PASSED`**):
 
 ```bash
 cd pi4_delivery_dashboard

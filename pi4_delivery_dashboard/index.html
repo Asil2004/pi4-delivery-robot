@@ -935,6 +935,29 @@
 
       <div class="card">
         <div class="row between">
+          <strong style="font-size:13px">Graph-Floor (GF · ST-GNN + Temporal Attention)</strong>
+          <span id="gfPill" class="state-pill">TAYYOR</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--muted)" id="gfInfo">Tugun: 0 · Yo'lak: 0 · Max xavf: 0.00 · -- ms</div>
+        <div class="row between" style="flex-wrap:wrap">
+          <label class="switch"><input id="chkGfEn" type="checkbox" checked onchange="gfAction('config',{enabled:this.checked})"><span>GF Marshrutlash</span></label>
+          <label class="switch"><input id="chkGfOv" type="checkbox" checked onchange="gfAction('config',{show_overlay:this.checked})"><span>Xaritada ko'rsatish</span></label>
+        </div>
+        <div class="sl-row">
+          <label><span>Tirbandlik / Xavf vazni</span><strong id="gfRiskVal">2.0</strong></label>
+          <input id="slGfRisk" type="range" min="0" max="4" step="0.2" value="2.0"
+                 oninput="document.getElementById('gfRiskVal').textContent=Number(this.value).toFixed(1)"
+                 onchange="gfAction('config',{risk_weight:Number(this.value)})">
+        </div>
+        <div class="row" style="flex-wrap:wrap">
+          <button class="btn sm active" style="flex:1" onclick="gfAction('rebuild')">Grafni Yangilash</button>
+          <button id="btnGfPeer" class="btn sm" style="flex:1" onclick="gfToggleDemoPeer()">Peer Robot Test</button>
+          <button class="btn sm red" onclick="gfAction('reset_learning')">Reset</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row between">
           <strong style="font-size:13px">Tashish Nuqtalari (A* · 50×50 sm)</strong>
           <span id="slamNavPill" class="state-pill">IDLE</span>
         </div>
@@ -2329,6 +2352,7 @@ async function pollState() {
     if (hasHp) renderVision(vis);
     if (st.slam) renderSlam(st.slam);
     if (st.dense3d) renderDense3dState(st.dense3d);
+    if (st.graph_floor) renderGraphFloorState(st.graph_floor);
 
     const prevWebrtcOn = !!(webrtcInfo && webrtcInfo.enabled);
     webrtcInfo = k.webrtc || { enabled: false };
@@ -2954,6 +2978,64 @@ function renderDense3dState(d3) {
   if (ver !== lastDense3dStateVer) {
     lastDense3dStateVer = ver;
     if (currentView === "dense3d") dense3dLoadData(false);
+  }
+}
+
+let gfDemoPeerOn = false;
+let gfRiskInit = false;
+async function gfAction(action, extra) {
+  const res = await postJson("/api/graph_floor", Object.assign({ action }, extra || {}));
+  if (!res.ok && res.error) appendLog("Graph-Floor: " + res.error);
+  else if (action === "rebuild") appendLog(`Graph-Floor yangilandi: ${res.nodes || 0} tugun`);
+  else if (action === "reset_learning") appendLog("Graph-Floor o'rganish vaznlari tozalandi");
+  else if (action === "peer_update") appendLog("Graph-Floor: Peer robot joylashtirildi");
+  else if (action === "peer_clear") appendLog("Graph-Floor: Peer robotlar tozalandi");
+  if (res.graph_floor) renderGraphFloorState(res.graph_floor);
+  return res;
+}
+async function gfToggleDemoPeer() {
+  if (gfDemoPeerOn) {
+    gfDemoPeerOn = false;
+    await gfAction("peer_clear");
+  } else {
+    gfDemoPeerOn = true;
+    const poseTxt = (document.getElementById("slamPose").textContent || "");
+    const mx = poseTxt.match(/x=([\-0-9.]+)/);
+    const my = poseTxt.match(/y=([\-0-9.]+)/);
+    const px = mx ? parseFloat(mx[1]) : 0.0;
+    const py = my ? parseFloat(my[1]) : 0.0;
+    await gfAction("peer_update", { robot_id: "fleet_demo_1", x: +(px + 1.2).toFixed(2), y: +(py + 0.8).toFixed(2), vx: 0.0, vy: 0.1 });
+  }
+}
+function renderGraphFloorState(gf) {
+  if (!gf) return;
+  const pill = document.getElementById("gfPill");
+  const info = document.getElementById("gfInfo");
+  const cEn = document.getElementById("chkGfEn");
+  const cOv = document.getElementById("chkGfOv");
+  const slR = document.getElementById("slGfRisk");
+  const bPeer = document.getElementById("btnGfPeer");
+  if (pill) {
+    pill.textContent = gf.enabled ? (gf.nodes > 0 ? "FAOL" : "KUTMOQDA") : "O'CHIQ";
+    pill.className = "state-pill " + (!gf.enabled ? "" : (gf.max_risk >= 0.55 ? "warn" : (gf.nodes > 0 ? "ok" : "active")));
+  }
+  if (info) {
+    info.textContent =
+      `Tugun: ${gf.nodes || 0} · Yo'lak: ${gf.edges || 0} · Tor: ${gf.bottlenecks || 0} · ` +
+      `Max xavf: ${Number(gf.max_risk || 0).toFixed(2)} · Fleet: ${gf.peers || 0} · ` +
+      `${Number(gf.infer_ms || 0).toFixed(1)} ms · O'rganish: ${gf.train_updates || 0}`;
+  }
+  if (cEn && document.activeElement !== cEn) cEn.checked = !!gf.enabled;
+  if (cOv && document.activeElement !== cOv) cOv.checked = !!gf.show_overlay;
+  if (!gfRiskInit && slR && gf.risk_weight != null) {
+    gfRiskInit = true;
+    slR.value = gf.risk_weight;
+    document.getElementById("gfRiskVal").textContent = Number(gf.risk_weight).toFixed(1);
+  }
+  gfDemoPeerOn = (gf.peers || 0) > 0;
+  if (bPeer) {
+    bPeer.classList.toggle("amber", gfDemoPeerOn);
+    bPeer.textContent = gfDemoPeerOn ? "Peer Tozalash" : "Peer Robot Test";
   }
 }
 async function pollLoop() {

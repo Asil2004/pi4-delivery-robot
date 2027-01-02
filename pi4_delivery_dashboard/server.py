@@ -42,6 +42,7 @@ LIDAR_CFG_PATH = os.path.join(HERE, "lidar_cfg.json")
 SLAM_MAP_PATH = os.path.join(HERE, "room_map.npz")
 SLAM_WP_PATH = os.path.join(HERE, "map_waypoints.json")
 DENSE3D_PATH = os.path.join(HERE, "dense_cloud.npz")
+GRAPH_FLOOR_PATH = os.path.join(HERE, "graph_floor_state.npz")
 MOTOR_CFG_PATH = os.path.join(HERE, "motor_cfg.json")
 sys.path.insert(0, HERE)
 
@@ -95,6 +96,13 @@ try:
 except ImportError as _e:      # noqa
     DenseCloudManager = None
     DENSE3D_IMPORT_ERROR = "dense_3d yuklanmadi: %s" % _e
+
+GRAPH_FLOOR_IMPORT_ERROR = None
+try:
+    from graph_floor import GraphFloorEngine
+except ImportError as _e:      # noqa
+    GraphFloorEngine = None
+    GRAPH_FLOOR_IMPORT_ERROR = "graph_floor yuklanmadi: %s" % _e
 
 DEPTH_IMPORT_ERROR = None
 try:
@@ -893,7 +901,7 @@ class DashboardServer(ThreadingHTTPServer):
     allow_reuse_address = True
 
 
-def make_handler(poller, esp, cam4k=None, calib=None, speaker=None, marker_det=None, webrtc_pub=None, station_store=None, qr_det=None, nav=None, floor_vis=None, sys_mon=None, lidar=None, slam=None, dense3d=None):
+def make_handler(poller, esp, cam4k=None, calib=None, speaker=None, marker_det=None, webrtc_pub=None, station_store=None, qr_det=None, nav=None, floor_vis=None, sys_mon=None, lidar=None, slam=None, dense3d=None, graph_floor=None):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -963,6 +971,7 @@ def make_handler(poller, esp, cam4k=None, calib=None, speaker=None, marker_det=N
                 snap["vision"] = floor_vis.status() if floor_vis is not None else {"ok": False, "enabled": False, "error": VISION_IMPORT_ERROR}
                 snap["slam"] = slam.status() if slam is not None else None
                 snap["dense3d"] = dense3d.status() if dense3d is not None else {"ok": False, "error": DENSE3D_IMPORT_ERROR}
+                snap["graph_floor"] = graph_floor.status() if graph_floor is not None else {"ok": False, "error": GRAPH_FLOOR_IMPORT_ERROR}
                 snap["sys"] = sys_mon.snapshot() if sys_mon is not None else None
                 snap["ts"] = time.time()
                 self._send_json(200, snap)
@@ -1148,6 +1157,13 @@ def make_handler(poller, esp, cam4k=None, calib=None, speaker=None, marker_det=N
                 res = poller.cam.probe(pu, pv)
                 res["ok"] = True
                 self._send_json(200, res)
+                return
+
+            if u.path == "/api/graph_floor/graph":
+                if graph_floor is None:
+                    self._send_json(503, {"ok": False, "error": GRAPH_FLOOR_IMPORT_ERROR or "Graph-Floor moduli yo'q"})
+                    return
+                self._send_json(200, graph_floor.graph_json())
                 return
 
             if u.path == "/api/dense3d/data":
@@ -1657,6 +1673,73 @@ def make_handler(poller, esp, cam4k=None, calib=None, speaker=None, marker_det=N
                     self._send_json(200, {"ok": False, "error": str(e), "mission": nav.snapshot()})
                 return
 
+            if u.path == "/api/graph_floor":
+                if graph_floor is None:
+                    self._send_json(200, {"ok": False, "error": GRAPH_FLOOR_IMPORT_ERROR or "Graph-Floor moduli yo'q"})
+                    return
+                action = str(data.get("action", "")).strip()
+                try:
+                    if action == "rebuild":
+                        n_nodes = slam.rebuild_graph_floor() if slam is not None else 0
+                        self._send_json(200, {"ok": True, "nodes": n_nodes, "graph_floor": graph_floor.status()})
+                        return
+                    elif action == "config":
+                        graph_floor.set_config(
+                            enabled=data.get("enabled") if "enabled" in data else None,
+                            show_overlay=data.get("show_overlay") if "show_overlay" in data else None,
+                            risk_weight=data.get("risk_weight") if "risk_weight" in data else None,
+                        )
+                        if slam is not None:
+                            with slam.lock:
+                                slam._cache_seq = -1
+                                slam._map_seq += 1
+                    elif action == "report_event":
+                        ev = graph_floor.observe_obstacle(
+                            float(data.get("x", 0.0)),
+                            float(data.get("y", 0.0)),
+                            severity=float(data.get("severity", 1.0)),
+                        )
+                        if slam is not None:
+                            with slam.lock:
+                                slam._cache_seq = -1
+                                slam._map_seq += 1
+                        self._send_json(200, {"ok": True, "event": ev, "graph_floor": graph_floor.status()})
+                        return
+                    elif action == "peer_update":
+                        graph_floor.update_peer(
+                            robot_id=data.get("robot_id", "peer_1"),
+                            x=float(data.get("x", 0.0)),
+                            y=float(data.get("y", 0.0)),
+                            vx=float(data.get("vx", 0.0)),
+                            vy=float(data.get("vy", 0.0)),
+                            target_x=data.get("target_x"),
+                            target_y=data.get("target_y"),
+                        )
+                        if slam is not None:
+                            with slam.lock:
+                                slam._cache_seq = -1
+                                slam._map_seq += 1
+                    elif action == "peer_clear":
+                        graph_floor.clear_peers()
+                        if slam is not None:
+                            with slam.lock:
+                                slam._cache_seq = -1
+                                slam._map_seq += 1
+                    elif action == "reset_learning":
+                        graph_floor.reset_learning()
+                        if slam is not None:
+                            with slam.lock:
+                                slam._cache_seq = -1
+                                slam._map_seq += 1
+                    elif action == "save":
+                        graph_floor.save()
+                    else:
+                        raise ValueError("Noma'lum Graph-Floor action: " + action)
+                    self._send_json(200, {"ok": True, "graph_floor": graph_floor.status()})
+                except (TypeError, ValueError, OSError) as e:
+                    self._send_json(200, {"ok": False, "error": str(e), "graph_floor": graph_floor.status()})
+                return
+
             if u.path == "/api/dense3d":
                 if dense3d is None:
                     self._send_json(200, {"ok": False, "error": DENSE3D_IMPORT_ERROR or "3D bulut moduli yo'q"})
@@ -1955,7 +2038,10 @@ def main():
     cam = DepthCamera(args.depth_cam, DEPTH_PATH, width=args.depth_width, target_w=hp_grid, period=hp_period) if (use_hp60c and DepthCamera is not None) else None
     cam4k = RgbCamera(args.cam4k, preset=args.cam4k_preset, on_demand=args.cam4k_ondemand) if RgbCamera is not None else None
     floor_vis = FloorVision(cam, None, FLOOR_VISION_CFG_PATH, fps=hp_vis_fps) if (use_hp60c and FloorVision is not None) else None
-    slam = SlamMapper(lidar, cam, esp, map_path=SLAM_MAP_PATH, wp_path=SLAM_WP_PATH, hz=9.5) if (SlamMapper is not None and lidar is not None) else None
+    graph_floor = GraphFloorEngine(save_path=GRAPH_FLOOR_PATH) if GraphFloorEngine is not None else None
+    if graph_floor is not None:
+        graph_floor.load()
+    slam = SlamMapper(lidar, cam, esp, map_path=SLAM_MAP_PATH, wp_path=SLAM_WP_PATH, hz=9.5, graph_floor=graph_floor) if (SlamMapper is not None and lidar is not None) else None
     dense3d = DenseCloudManager(cam=cam, lidar=lidar, slam=slam, esp=esp, poller=None, sys_mon=sys_mon, save_path=DENSE3D_PATH) if DenseCloudManager is not None else None
     station_store = StationStore(STATIONS_PATH) if StationStore is not None else None
     nav = DeliveryNavigator(station_store, DELIVERY_CFG_PATH) if (station_store is not None and DeliveryNavigator is not None) else None
@@ -2010,7 +2096,7 @@ def main():
     calib = Calibrator(esp, CALIB_PATH)
     srv = DashboardServer(
         (args.host, args.port),
-        make_handler(poller, esp, cam4k, calib, speaker, marker_det, webrtc_pub, station_store, qr_det, nav, floor_vis, sys_mon, lidar, slam, dense3d),
+        make_handler(poller, esp, cam4k, calib, speaker, marker_det, webrtc_pub, station_store, qr_det, nav, floor_vis, sys_mon, lidar, slam, dense3d, graph_floor),
     )
 
     restart_requested = {"flag": False}
@@ -2062,6 +2148,11 @@ def main():
             floor_vis.stop()
         if dense3d is not None:
             dense3d.stop_scan()
+        if graph_floor is not None:
+            try:
+                graph_floor.save()
+            except Exception:
+                pass
         if slam is not None:
             slam.stop()
         if marker_det is not None:

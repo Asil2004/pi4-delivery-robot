@@ -88,10 +88,13 @@ def _fit_grid_array(arr, dtype=np.float32):
 class SlamMapper:
     """Thread-safe 2D LD19 + 3D HP60C Occupancy Grid SLAM + A* Waypoint Navigator."""
 
-    def __init__(self, lidar=None, depth_cam=None, esp=None, map_path=None, wp_path=None, maps_dir=None, hz=9.5):
+    def __init__(self, lidar=None, depth_cam=None, esp=None, map_path=None, wp_path=None, maps_dir=None, hz=9.5, graph_floor=None):
         self.lidar = lidar
         self.depth_cam = depth_cam
         self.esp = esp
+        self.graph_floor = graph_floor
+        self._gf_step_t = 0.0
+        self._gf_built_seq = -999
         self.map_path = map_path
         self.wp_path = wp_path
         self.maps_dir = maps_dir or (
@@ -272,6 +275,19 @@ class SlamMapper:
                             self.relocalize(angs, dists, hp_pts_3d=hp_pts)
                         else:
                             self.update_scan(angs, dists, hp_pts_3d=hp_pts, hp_color_pts=hp_col_pts, esp_moving=esp_moving, esp_rotating=esp_rotating, now=t0)
+                if self.graph_floor is not None and (t0 - self._gf_step_t) >= 1.0:
+                    self._gf_step_t = t0
+                    with self.lock:
+                        has_m = self.has_map
+                        mseq = self._map_seq
+                        gf_bseq = self._gf_built_seq
+                        ego_xy = (self.px, self.py)
+                        ego_v = (self._vx, self._vy)
+                        dyn_ref = self._dyn_until
+                    if has_m:
+                        if gf_bseq < 0 or (mseq - gf_bseq) >= 40:
+                            self.rebuild_graph_floor()
+                        self.graph_floor.step(ego_xy, ego_v, dyn_until=dyn_ref, now=t0)
             except Exception:
                 pass
             dt = time.time() - t0
@@ -355,6 +371,9 @@ class SlamMapper:
             self._last_rem_s = -1
             self._map_seq += 1
             self._cache_seq = -1
+            self._gf_built_seq = -999
+        if self.graph_floor is not None:
+            self.graph_floor.clear_graph()
 
     @staticmethod
     def _slugify_map_id(name):
@@ -618,6 +637,7 @@ class SlamMapper:
             self._map_seq += 1
             self._cache_seq = -1
             self._cache_3d_seq = -1
+            self._gf_built_seq = -999
             wp_payload = self._wp_payload_locked()
 
         if self.map_path:
@@ -707,6 +727,7 @@ class SlamMapper:
                 self._map_seq += 1
                 self._cache_seq = -1
                 self._cache_3d_seq = -1
+                self._gf_built_seq = -999
                 self._undo_stack.clear()
         self._load_waypoints()
 
@@ -1736,6 +1757,33 @@ class SlamMapper:
         with self.lock:
             np.maximum.at(self._dyn_until, (hr[ok], hc[ok]), exp)
             self._map_seq += 1
+        if self.graph_floor is not None:
+            try:
+                obs_x = float(np.median(wx))
+                obs_y = float(np.median(wy))
+                self.graph_floor.observe_obstacle(obs_x, obs_y, severity=1.0, now=now)
+            except Exception:
+                pass
+
+    def rebuild_graph_floor(self):
+        if self.graph_floor is None:
+            return 0
+        with self.lock:
+            if not self.has_map:
+                return 0
+            lo = self.log_odds_2d.copy()
+            o3 = self.obs_3d.copy()
+            wps = [dict(w) for w in self.waypoints]
+            mseq = self._map_seq
+            inflated, dist_m = self._build_inflated_costmap(now=time.time())
+        n = self.graph_floor.build_from_slam(
+            lo, obs_3d=o3, waypoints=wps, inflated=inflated, dist_m=dist_m, line_clear_fn=self._line_clear,
+        )
+        with self.lock:
+            self._gf_built_seq = mseq
+            self._cache_seq = -1
+            self._map_seq += 1
+        return n
 
     # ------------------------------------------------------------ A* path planning (50×50 cm)
     def _build_inflated_costmap(self, now=None, extra_cells=None):
@@ -1819,8 +1867,22 @@ class SlamMapper:
         if start == goal:
             return [start_w, end_w] if math.hypot(end_w[0] - start_w[0], end_w[1] - start_w[1]) > 0.05 else [end_w]
 
-        # Direct straight-line fast path when line-of-sight is completely clear
-        if self._line_clear(inflated, start[0], start[1], goal[0], goal[1]):
+        # Graph-Floor (GF) ST-GNN risk-weighted macro routing (avoids hotspots & peer robots)
+        gf_direct_risk = 0.0
+        if self.graph_floor is not None and self.graph_floor.enabled:
+            with self.lock:
+                need_gf_build = (self._gf_built_seq < 0 and self.has_map)
+            if need_gf_build:
+                self.rebuild_graph_floor()
+            gf_direct_risk = self.graph_floor.segment_risk(start_w[0], start_w[1], end_w[0], end_w[1])
+            gf_res = self.graph_floor.plan_guided_path(start_w, end_w, inflated, line_clear_fn=self._line_clear)
+            if gf_res is not None:
+                gf_path, gf_meta = gf_res
+                if gf_meta.get("mode") == "gf_stgnn" and len(gf_path) >= 2:
+                    return gf_path
+
+        # Direct straight-line fast path when line-of-sight is clear and low predicted risk
+        if self._line_clear(inflated, start[0], start[1], goal[0], goal[1]) and gf_direct_risk < 0.40:
             if (
                 start_nudged
                 and math.hypot(start_free_w[0] - start_w[0], start_free_w[1] - start_w[1]) >= 0.08
@@ -2394,6 +2456,38 @@ class SlamMapper:
             x1, y1 = to_px(xmax, gy)
             cv2.line(img, (x0, y0), (x1, y1), (36, 44, 54), 1)
             gy += step
+
+        # Graph-Floor (GF) topological risk overlay
+        if self.graph_floor is not None:
+            gf_ov = self.graph_floor.overlay_data()
+            if gf_ov is not None:
+                nxy = gf_ov["nodes_xy"]
+                nbn = gf_ov["nodes_bn"]
+                nrisk = gf_ov["risk"]
+                esrc, edst = gf_ov["edge_src"], gf_ov["edge_dst"]
+                for k in range(0, esrc.size):
+                    a, b = int(esrc[k]), int(edst[k])
+                    if a >= b:
+                        continue
+                    p1 = to_px(float(nxy[a, 0]), float(nxy[a, 1]))
+                    p2 = to_px(float(nxy[b, 0]), float(nxy[b, 1]))
+                    er = max(float(nrisk[a]), float(nrisk[b]))
+                    ecol = (70, 95, 255) if er >= 0.55 else ((55, 190, 245) if er >= 0.25 else (115, 165, 175))
+                    cv2.line(img, p1, p2, ecol, 1, cv2.LINE_AA)
+                for i in range(nxy.shape[0]):
+                    nx, ny = to_px(float(nxy[i, 0]), float(nxy[i, 1]))
+                    if not (0 <= nx < size and 0 <= ny < size):
+                        continue
+                    rk = float(nrisk[i])
+                    ncol = (70, 75, 255) if rk >= 0.55 else ((45, 195, 255) if rk >= 0.25 else (95, 220, 140))
+                    cv2.circle(img, (nx, ny), 4, ncol, -1, cv2.LINE_AA)
+                    if float(nbn[i]) >= 0.55:
+                        cv2.circle(img, (nx, ny), 7, (55, 200, 255), 1, cv2.LINE_AA)
+                for pr in gf_ov.get("peers") or ():
+                    px_, py_ = to_px(float(pr["x"]), float(pr["y"]))
+                    dia = np.asarray([[px_, py_ - 8], [px_ + 8, py_], [px_, py_ + 8], [px_ - 8, py_]], dtype=np.int32)
+                    cv2.fillPoly(img, [dia], (235, 80, 230))
+                    cv2.polylines(img, [dia], True, (255, 225, 255), 1, cv2.LINE_AA)
 
         # Trajectory trail
         if len(trail) >= 2:

@@ -1325,6 +1325,128 @@ def test_slam_mapping_auto_relocalize_on_lost_track():
     print(f"PASS: Mapping auto-relocalize (mode={sm.mode}, err={err_m:.3f}m/{err_deg:.1f}deg, q={res['match_q']}, ms={res['ms']})")
 
 
+def _build_two_corridor_slam(gf=None, half_m=8.0, pillar_y0=-3.0, pillar_y1=3.0):
+    """Create a symmetric/asymmetric 2-corridor map: shorter Corridor A (x=-1.6), longer clear Corridor B (x=+2.2)."""
+    from slam_map import ORIGIN, RES, GRID_SIZE
+    sm = SlamMapper(graph_floor=gf)
+    sm.log_odds_2d.fill(0.0)
+    def rect(x0, x1, y0, y1, val):
+        c0 = max(0, int(round(ORIGIN + x0 / RES)))
+        c1 = min(GRID_SIZE, int(round(ORIGIN + x1 / RES)))
+        r0 = max(0, int(round(ORIGIN - y1 / RES)))
+        r1 = min(GRID_SIZE, int(round(ORIGIN - y0 / RES)))
+        sm.log_odds_2d[r0:r1, c0:c1] = val
+    # Free floor interior
+    rect(-half_m + 0.5, half_m - 0.5, -half_m + 0.5, half_m - 0.5, -1.8)
+    # Outer walls
+    rect(-half_m, half_m, half_m - 0.3, half_m, 3.0)
+    rect(-half_m, half_m, -half_m, -half_m + 0.3, 3.0)
+    rect(-half_m, -half_m + 0.3, -half_m, half_m, 3.0)
+    rect(half_m - 0.3, half_m, -half_m, half_m, 3.0)
+    # Central divider separating Corridor A (left, x=-2.2..0) and Corridor B (right, x=1.4..4.5)
+    rect(-0.3, 0.9, pillar_y0, pillar_y1, 3.0)
+    # Narrow bottleneck pinch in Corridor A (leaves ~1.1 m clear for 50x50cm robot!)
+    rect(-half_m + 0.3, -2.5, -0.4, 0.4, 3.0)
+    sm.has_map = True
+    sm.mode = "localize"
+    sm.map_locked = True
+    sm.px, sm.py, sm.th = -1.3, -5.2, 0.0
+    sm._score_dirty = True
+    return sm
+
+
+def test_graph_floor_extraction_and_stgnn_inference():
+    from graph_floor import GraphFloorEngine
+
+    gf = GraphFloorEngine(enabled=True, show_overlay=True, risk_weight=2.0)
+    sm = _build_two_corridor_slam(gf=gf, half_m=8.0)
+    sm.add_waypoint("Start", x=-1.3, y=-5.2)
+    sm.add_waypoint("Goal", x=-1.0, y=5.2)
+    n = sm.rebuild_graph_floor()
+    st0 = gf.status()
+    assert n >= 10 and st0["edges"] >= n, f"Expected rich corridor graph, got {st0}"
+    assert st0["bottlenecks"] >= 1, f"Expected bottleneck detection in narrow Corridor A, got {st0}"
+    assert st0["infer_ms"] < 25.0, f"ST-GNN inference too slow on PC: {st0['infer_ms']}ms"
+
+    # Inject obstacle inside Corridor A and verify bounded risk + 2-hop spatial wave propagation
+    ev = gf.observe_obstacle(-1.4, 0.0, severity=1.0, now=100.0)
+    assert ev is not None
+    bi = ev["node"]
+    risk = gf._node_risk.copy()
+    assert np.all((risk >= 0.0) & (risk <= 1.0)), "Risk must be bounded in [0, 1]"
+    nbrs = [nb for nb, _, _ in gf.adj[bi]]
+    assert nbrs, "Hotspot node must have neighbors"
+    # Far nodes (> 7 m away) must have strictly lower risk than hotspot & immediate neighbor
+    dists_from_hot = np.hypot(gf.nodes_xy[:, 0] - gf.nodes_xy[bi, 0], gf.nodes_xy[:, 1] - gf.nodes_xy[bi, 1])
+    far_idx = int(np.argmax(dists_from_hot))
+    max_nbr_risk = max(float(risk[j]) for j in nbrs)
+    assert float(risk[bi]) > float(risk[far_idx]) + 0.25, f"Hotspot must exceed far risk: hot={risk[bi]:.3f}, far={risk[far_idx]:.3f}"
+    assert max_nbr_risk > float(risk[far_idx]) + 0.05, f"2-hop wave must lift neighbor risk: nbr={max_nbr_risk:.3f}, far={risk[far_idx]:.3f}"
+    print(f"PASS: Graph-Floor extraction & ST-GNN ({n} nodes, {st0['edges']} edges, bn={st0['bottlenecks']}, hot={risk[bi]:.2f} > nbr={max_nbr_risk:.2f} > far={risk[far_idx]:.2f}, {st0['infer_ms']:.2f}ms)")
+
+
+def test_graph_floor_temporal_learning_and_reroute():
+    from graph_floor import GraphFloorEngine
+
+    gf = GraphFloorEngine(enabled=True, show_overlay=True, risk_weight=3.0)
+    sm = _build_two_corridor_slam(gf=gf, half_m=8.0)
+    sm.rebuild_graph_floor()
+
+    # Clear path: robot at (-1.3, -5.2) -> goal at (-1.0, 5.2) goes straight through shorter Corridor A
+    p_clear = sm.plan_path(-1.0, 5.2)
+    assert len(p_clear) >= 2
+    min_x_clear = min(p[0] for p in p_clear)
+
+    # Repeatedly report congestion/blocks + peer robot in Corridor A
+    for k in range(5):
+        gf.observe_obstacle(-1.4, 0.0, severity=1.0, now=200.0 + k)
+    gf.update_peer("robot_2", x=-1.4, y=0.2, vx=0.0, vy=-0.2, target_x=-1.3, target_y=-3.0, now=205.0)
+    st = gf.status()
+    assert st["train_updates"] >= 5 and st["peers"] == 1
+    risk_a = gf.segment_risk(-1.4, -2.5, -1.4, 2.5)
+    risk_b = gf.segment_risk(2.6, -2.5, 2.6, 2.5)
+    assert risk_a > risk_b + 0.25, f"Corridor A risk ({risk_a:.3f}) must clearly exceed Corridor B ({risk_b:.3f})"
+
+    # Now plan_path MUST reroute around congested Corridor A via Corridor B (x > 1.0)!
+    p_reroute = sm.plan_path(-1.0, 5.2)
+    assert len(p_reroute) >= 3, f"Expected multi-segment reroute around Corridor A, got {p_reroute}"
+    max_x_mid = max(p[0] for p in p_reroute)
+    assert max_x_mid > 1.0, f"Expected reroute through Corridor B (x > 1.0), got path={p_reroute} (clear min_x={min_x_clear:.2f})"
+    print(f"PASS: Graph-Floor online learning & reroute (risk_A={risk_a:.2f} vs B={risk_b:.2f}, updates={st['train_updates']}, max_x={max_x_mid:.2f}m)")
+
+
+def test_graph_floor_large_60m_planning_speed_and_persistence():
+    import time
+    from graph_floor import GraphFloorEngine
+
+    with tempfile.TemporaryDirectory() as td:
+        gp = os.path.join(td, "gf_state.npz")
+        gf = GraphFloorEngine(save_path=gp, enabled=True, show_overlay=True, risk_weight=2.2)
+        sm = _build_two_corridor_slam(gf=gf, half_m=28.0, pillar_y0=-8.0, pillar_y1=8.0)
+        n = sm.rebuild_graph_floor()
+        assert 20 <= n <= 320, f"Adaptive stride must keep node count bounded on 60m map, got {n}"
+        gf.observe_obstacle(-1.5, 0.0, severity=1.0, now=300.0)
+        gf.update_peer("fleet_b", x=5.0, y=10.0, now=300.0)
+
+        t0 = time.perf_counter()
+        path = sm.plan_path(12.0, 18.0)
+        route_ms = (time.perf_counter() - t0) * 1000.0
+        assert len(path) >= 2 and route_ms < 250.0, f"60m GF route check failed: len={len(path)}, ms={route_ms:.1f}"
+
+        # Overlay JPEG renders cleanly
+        jpg, _ = sm.jpeg()
+        assert jpg is not None and jpg[:2] == b"\xff\xd8" and jpg[-2:] == b"\xff\xd9"
+
+        # Save / load round-trip preserves weights, config, and hotspot memory
+        gf.save()
+        assert os.path.isfile(gp)
+        gf2 = GraphFloorEngine(save_path=gp)
+        assert gf2.load() is True
+        assert gf2.status()["train_updates"] == gf.status()["train_updates"]
+        assert abs(gf2.risk_weight - 2.2) < 1e-3
+        print(f"PASS: Graph-Floor 60m hall & persistence ({n} nodes, route={route_ms:.1f}ms, infer={gf.status()['infer_ms']:.2f}ms, jpg={len(jpg)//1024}KB)")
+
+
 def test_system_monitor():
     mon = SystemMonitor(cache_s=0.1, throttle_s=1.0)
     s = mon.snapshot()
@@ -1360,5 +1482,8 @@ if __name__ == "__main__":
     test_dense3d_auto_scan_stops_cleanly()
     test_slam_fast_motion_and_corridor_no_slip()
     test_slam_mapping_auto_relocalize_on_lost_track()
+    test_graph_floor_extraction_and_stgnn_inference()
+    test_graph_floor_temporal_learning_and_reroute()
+    test_graph_floor_large_60m_planning_speed_and_persistence()
     test_system_monitor()
     print("ALL_TESTS_PASSED")
